@@ -1,0 +1,19 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: dkz
+spec:
+  categories:
+    - Crypto
+  difficulty: leet
+  author: "Dagurb, KLPP, Zukane"
+  flag: "x3c{quaternions_more_like_quaternigone_5a9bbae17f20f9ac64c6e6d6742c8d29}"
+  flagFormat: "x3c{...}"
+  description: |
+    dagurb (the sticker person),
+    - 01/10/2026, 23:14
+    @KLPP @Zukane we need to make the most abominable LLL challenge
+  allowOutboundTraffic: false
+  attachments:
+    - fileName: DKZ.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/crypto.leet.7.95673da0/handout:latest

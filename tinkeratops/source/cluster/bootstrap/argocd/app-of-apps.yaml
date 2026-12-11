@@ -1,0 +1,108 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Platform (self-managed ArgoCD)
+  sourceRepos:
+    - "https://argoproj.github.io/argo-helm"
+  destinations:
+    - namespace: argocd
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: "https://argoproj.github.io/argo-helm"
+    chart: argo-cd
+    targetRevision: "7.7.11" 
+    helm:
+      valuesObject:
+        global:
+          nodeSelector:
+            purpose: infra
+          tolerations:
+            - key: purpose
+              operator: Equal
+              value: "infra"
+              effect: NoSchedule
+        dex:
+          enabled: false
+        notifications:
+          enabled: false
+        applicationSet:
+          replicas: 0
+        configs:
+          params:
+            timeout.reconciliation: 60s
+            controller.status.processors: "1"
+            controller.operation.processors: "1"
+        controller:
+          replicas: 1
+          nodeSelector:
+            purpose: infra
+          tolerations:
+            - key: purpose
+              operator: Equal
+              value: "infra"
+              effect: NoSchedule
+        repoServer:
+          replicas: 2
+          extraArgs:
+            - --repo-cache-expiration=30s
+          nodeSelector:
+            purpose: infra
+          tolerations:
+            - key: purpose
+              operator: Equal
+              value: "infra"
+              effect: NoSchedule
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: argocd-repo-server
+                  topologyKey: kubernetes.io/hostname
+        server:
+          nodeSelector:
+            purpose: infra
+          tolerations:
+            - key: purpose
+              operator: Equal
+              value: "infra"
+              effect: NoSchedule
+        redis:
+          nodeSelector:
+            purpose: infra
+          tolerations:
+            - key: purpose
+              operator: Equal
+              value: "infra"
+              effect: NoSchedule
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+      - RespectIgnoreDifferences=true

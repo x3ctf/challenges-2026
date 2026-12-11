@@ -1,0 +1,41 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: protocols-revenge
+spec:
+  categories:
+    - misc
+  difficulty: easy
+  hideUntil: 2026-12-06T01:30:00+01:00
+  author: rdx4.2
+  flag: x3c{i_should_make_about_5_more_revenges_now}
+  flagFormat: x3c{...}
+  description:
+    "my friend marina dumped her home router firmware and found this weird
+    ISP management binary
+
+    guess i better figure out how the hell to connect to it now
+
+    revenge edition
+    "
+  allowOutboundTraffic: false
+  containers:
+    - hostname: challenge
+      image: registry.k8s.swiss.dev/x3ctf-contrib/protocols-revenge/challenge:latest
+      dynamicFlag:
+        env:
+          name: FLAG
+      resourceLimits:
+        cpu: "0.2"
+        memory: 200Mi
+      ports:
+        - port: 8080
+          protocol: tcp
+          type: publicTlsRoute
+      resourceRequests: {}
+      additionalCapabilities: []
+      environment: {}
+  attachments:
+    - fileName: protocols-revenge.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/protocols-revenge/handout:latest
+  tags: []

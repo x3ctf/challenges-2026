@@ -1,0 +1,49 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: tinkeratops
+spec:
+  categories:
+    - misc
+    - sourceless
+    - devsecops
+  difficulty: leet
+  author: /u/efi
+  # allow outbound reverse shells
+  allowOutboundTraffic: true
+  flag: x3c{t1nk3ratops-1s_pr0uD-0f-y0u}
+  flagFormat: x3c{...}
+  description: |
+    Ready for some phone-ops?
+
+    (This challenge can take up to 7 minutes to start. Give it some time.)
+  containers:
+    - hostname: tink
+      image: registry.k8s.swiss.dev/x3ctf-contrib/misc.leet.6.f01e5389/cluster:latest
+      enableKvm: true
+      dynamicFlag:
+        env:
+          name: FLAG
+      environment:
+        ENABLE_SOCKS: "false"
+      resourceRequests:
+        cpu: "0.5"
+        memory: "8Gi"
+      resourceLimits:
+        cpu: "6"
+        memory: "12Gi"
+      readinessProbe:
+        httpGet:
+          port: 80
+      ports:
+        - port: 80
+          protocol: tcp # Must be either tcp/udp
+          appProtocol: http # Signal to the frontend how to connect. For web services, use http. If unsure, use tcp.
+          # Port type can be one of:
+          # - publicHttpRoute: Expose this service via HTTPS with automatic HTTP to HTTPS redirection
+          # - publicTlsRoute: Expose this service via a TLS-wrapped access
+          # - publicPort: Expose this service on a random high port
+          # - internalPort: Only expose this port for other containers, not to the public
+          type: publicHttpRoute
+  attachments: []
+

@@ -1,0 +1,47 @@
+#! /usr/bin/env python3
+import sys
+import os
+
+def enc_xor(filename):
+    key = os.environ['XOR_KEY'].encode()
+    with open(filename, "rb") as f:
+        dat = bytearray(f.read())
+    for i in range(len(dat)):
+        dat[i] ^= key[i % len(key)]
+    with open(filename, "wb") as f:
+        f.write(bytes(dat))
+def dec_xor(filename):
+    enc_xor(filename)
+def enc_caesar(filename):
+    key = int(os.environ['CAESAR_ROT'])
+    with open(filename, "rb") as f:
+        dat = bytearray(f.read())
+    for i in range(len(dat)):
+        dat[i] += key
+    with open(filename, "wb") as f:
+        f.write(bytes(dat))
+def dec_caesar(filename):
+    key = int(os.environ['CAESAR_ROT'])
+    with open(filename, "rb") as f:
+        dat = bytearray(f.read())
+    for i in range(len(dat)):
+        dat[i] -= key
+    with open(filename, "wb") as f:
+        f.write(bytes(dat))
+
+if __name__ == "__main__":
+    print(sys.argv)
+    if len(sys.argv) != 4:
+        exit(1)
+    if sys.argv[1] == "encrypt":
+        if sys.argv[3] == "xor":
+            enc_xor(sys.argv[2])
+        elif sys.argv[3] == "caesar":
+            enc_caesar(sys.argv[2])
+    elif sys.argv[1] == "decrypt":
+        if sys.argv[3] == "xor":
+            dec_xor(sys.argv[2])
+        elif sys.argv[3] == "caesar":
+            dec_caesar(sys.argv[2])
+    exit(0)
+

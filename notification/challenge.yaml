@@ -1,0 +1,30 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: notification
+spec:
+  categories:
+    - misc
+  difficulty: info
+  author: x3CTF staff
+  flag: x3c{652e1b734843222e4aaabf056924d980eacce1eac3412884a239f1af5c71526d}
+  flagFormat: "No flag."
+  description: |
+    <b>Information on writeup requirement</b><br>
+    <i>(this is not a solvable challenge)</i><br>
+    <hr>
+    we have made the decision to require writeups for all solves, to prove that you didn't just throw an llm at a challenge
+    <br><br>
+    this can simply be your solve script, some messy notes or anything else that shows your way of solving the challenge. simply open a ticket and dump it in there, preferably as an uploaded file. polished writeups can be submitted later.
+    <br><br>
+    you should submit a writeup until at most 30 minutes after a solve. 
+    <br><hr>
+    submit writeups on the discord in the <code>#writeups</code> channel.
+    <br><hr>
+    we will start revoking platform access for players that do not follow the writeup timeframe.<br>
+    access can be restored after submitting writeups.
+  allowOutboundTraffic: false
+  containers: []
+  attachments: []
+  displayName: Notification
+  tags: []

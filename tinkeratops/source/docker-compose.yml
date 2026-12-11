@@ -1,0 +1,16 @@
+name: tinkeratops
+
+services:
+  tink:
+    build: ./cluster/
+    devices:
+      - /dev/kvm
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - apparmor:unconfined
+    ports:
+      - 8080:80
+    environment:
+      ENABLE_SOCKS: "false"
+      FLAG: "flag{test}"

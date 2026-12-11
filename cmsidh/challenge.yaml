@@ -1,0 +1,17 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: cmsidh
+spec:
+  categories:
+    - crypto
+  difficulty: hard
+  author: "Zukane"
+  flag: "x3c{surely_next_time_it_will_be_an_isogeny_challenge}"
+  flagFormat: "x3c{...}"
+  hideUntil: 2026-12-06T01:30:00+01:00
+  description: |
+    genus 2 electric boogaloo
+  attachments:
+    - fileName: cmsidh.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/crypto.hard.26.2ec99383/handout:latest

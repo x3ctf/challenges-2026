@@ -1,0 +1,68 @@
+global:
+  nodeSelector:
+    purpose: infra
+  tolerations:
+    - key: purpose
+      operator: Equal
+      value: "infra"
+      effect: NoSchedule
+
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+
+configs:
+  params:
+    timeout.reconciliation: 60s
+    controller.status.processors: "1"
+    controller.operation.processors: "1"
+
+controller:
+  replicas: 1
+  nodeSelector:
+    purpose: infra
+  tolerations:
+    - key: purpose
+      operator: Equal
+      value: "infra"
+      effect: NoSchedule
+
+repoServer:
+  replicas: 2
+  extraArgs:
+    - --repo-cache-expiration=30s
+  nodeSelector:
+    purpose: infra
+  tolerations:
+    - key: purpose
+      operator: Equal
+      value: "infra"
+      effect: NoSchedule
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-repo-server
+          topologyKey: kubernetes.io/hostname
+
+server:
+  nodeSelector:
+    purpose: infra
+  tolerations:
+    - key: purpose
+      operator: Equal
+      value: "infra"
+      effect: NoSchedule
+
+redis:
+  nodeSelector:
+    purpose: infra
+  tolerations:
+    - key: purpose
+      operator: Equal
+      value: "infra"
+      effect: NoSchedule

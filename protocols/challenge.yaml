@@ -1,0 +1,38 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: protocols
+spec:
+  categories:
+  - misc
+  difficulty: easy
+  author: rdx4.2
+  flag: x3c{congratulations_master_of_proxies}
+  flagFormat: x3c{...}
+  description: 'my friend marina dumped her home router firmware and found this weird
+    ISP management binary
+
+    guess i better figure out how the hell to connect to it now
+
+    '
+  allowOutboundTraffic: false
+  containers:
+  - hostname: challenge
+    image: registry.k8s.swiss.dev/x3ctf-contrib/misc.medium.21.f96638e1/challenge:latest
+    dynamicFlag:
+      env:
+        name: FLAG
+    resourceLimits:
+      cpu: '0.2'
+      memory: 200Mi
+    ports:
+    - port: 8080
+      protocol: tcp
+      type: publicTlsRoute
+    resourceRequests: {}
+    additionalCapabilities: []
+    environment: {}
+  attachments:
+  - fileName: protocols.tar.gz
+    downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/misc.medium.21.f96638e1/handout:latest
+  tags: []

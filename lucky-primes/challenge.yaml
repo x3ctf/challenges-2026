@@ -1,0 +1,21 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: lucky-primes
+spec:
+  categories:
+  - crypto
+  difficulty: easy
+  author: Dimitris_Toulis
+  flag: x3c{Easy_peasy_lemon_squeezy_rsa_breaky}
+  flagFormat: x3c{...}
+  description: 'It is conjectured that a mystic, inescapable force compels all CTFs
+    to include at least one RSA challenge. Who am I to resist? Go on, solve it
+
+    '
+  allowOutboundTraffic: false
+  containers: []
+  attachments:
+  - fileName: crypto.easy.13.e27254b3.tar.gz
+    downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/crypto.easy.13.e27254b3/handout:latest
+  tags: []

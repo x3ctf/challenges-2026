@@ -1,0 +1,115 @@
+:root {
+    --navbar-bg: #fffdd0;
+    --navbar-text: black;
+    --ff-sans: sans-serif;
+    --ff-serif: serif;
+    --ff-mono: monospace;
+    --nav-height: 64px;
+    --nav-padding: 8px;
+    --main-padding: 8px;
+    --msg-bg-err: #f0c0c0;
+    --msg-fg-err: #000;
+    --msg-border-err: #d0a0a0;
+    --msg-bg-info: #f0f8c0;
+    --msg-fg-info: #000;
+    --msg-border-info: #d8d8a0;
+    --file-border: #999999;
+    font-family: var(--ff-sans);
+}
+* {
+    box-sizing: border-box;
+}
+html {
+    padding: 0;
+    margin: 0;
+}
+body {
+    margin: 0;
+}
+nav {
+    height: var(--nav-height);
+    background: var(--navbar-bg);
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    padding: var(--nav-padding) 16px;
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+}
+nav > a, nav > span {
+    text-decoration: none;
+    color: var(--navbar-text);
+    font-size: 1.2em;
+    height: auto;
+    max-height: 100%;
+    position: relative;
+    margin-top: auto;
+    margin-bottom: auto;
+}
+nav > a > img {
+    max-height: calc(var(--nav-height) - 2*var(--nav-padding));
+}
+nav > .expand {
+    flex-grow: 1;
+}
+body > main {
+    padding-top: var(--nav-height);
+}
+body > main > div {
+    padding: var(--main-padding);
+}
+form {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+}
+form input {
+    margin-bottom: 5px;
+}
+form label {
+    font-size: 0.8em;
+}
+#infos {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 5px;
+    width: 40vw;
+    align-items: end;
+}
+.info {
+    --msg-bg: var(--msg-bg-info);
+    --msg-fg: var(--msg-fg-info);
+    --msg-border: var(--msg-border-info);
+}
+.error {
+    --msg-bg: var(--msg-bg-err);
+    --msg-fg: var(--msg-fg-err);
+    --msg-border: var(--msg-border-err);
+}
+#infos > .msg {
+    max-width: 100%;
+    display: inline-block;
+    background-color: var(--msg-bg);
+    color: var(--msg-fg);
+    padding: 5px;
+    border: 1px solid var(--msg-border);
+    border-radius: 5px;
+}
+#files {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+}
+#files > .file {
+    padding: 10px;
+    border: 1px solid var(--file-border);
+}
+#files a {
+    color: black;
+}

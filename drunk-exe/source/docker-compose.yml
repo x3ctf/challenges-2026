@@ -1,0 +1,11 @@
+version: "3"
+services:
+  drunk-exe:
+    image: drunk-exe:latest
+    build:
+      context: .
+    environment:
+      - FLAG=x3c{yay_you_solved_it}
+      - WEBPORT=8000
+    ports:
+      - "8000:8000"

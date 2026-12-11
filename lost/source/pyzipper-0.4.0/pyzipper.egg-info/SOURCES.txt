@@ -1,0 +1,15 @@
+AUTHORS.rst
+LICENSE
+LICENSE.python
+MANIFEST.in
+README.rst
+pyproject.toml
+pyzipper/__init__.py
+pyzipper/__version__.py
+pyzipper/zipfile.py
+pyzipper/zipfile_aes.py
+pyzipper.egg-info/PKG-INFO
+pyzipper.egg-info/SOURCES.txt
+pyzipper.egg-info/dependency_links.txt
+pyzipper.egg-info/requires.txt
+pyzipper.egg-info/top_level.txt

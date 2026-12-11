@@ -1,0 +1,10 @@
+version: "3"
+services:
+  protocols:
+    image: protocols:latest
+    build:
+      context: .
+    environment:
+      - FLAG=x3c{devtestflag}
+    ports:
+      - "8080:8080"

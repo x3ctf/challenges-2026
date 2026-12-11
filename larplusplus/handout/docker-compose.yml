@@ -1,0 +1,11 @@
+version: "3"
+services:
+  pwn:
+    image: larplusplus
+    build:
+      context: .
+    environment:
+      - FLAG=x3c{thiscantberealflagright?}
+
+    ports:
+      - "1338:1338"

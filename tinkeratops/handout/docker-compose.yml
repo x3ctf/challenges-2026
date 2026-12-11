@@ -1,0 +1,19 @@
+version: "3"
+services:
+  web:
+    image: web:latest
+    build:
+      context: .
+    environment:
+      - FLAG=dach2025{fake_flag}
+      - DB_USER=app-user
+      - DB_PASS=password
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_NAME=app
+  db:
+    image: postgres:latest
+    environment:
+      - POSTGRES_USER=app-user
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=app

@@ -1,0 +1,15 @@
+services:
+  tink:
+    build: .
+    devices:
+      - /dev/kvm
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - apparmor:unconfined
+    ports:
+      - 8080:80
+    #   - 1080:1080
+    environment:
+      ENABLE_SOCKS: "false"
+      FLAG: "flag{local_test_flag}"

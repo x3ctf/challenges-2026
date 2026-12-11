@@ -1,0 +1,37 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: envelope
+spec:
+  categories:
+  - misc
+  - pwn
+  difficulty: medium
+  author: pingotux
+  flag: x3ctf{environments_are_the_recommended_way_to_pass_secrets}
+  flagFormat: x3ctf{...}
+  description: What's up everybody, welcome back to my CTF where Safety is number one priority, and today we're gonna encrypt our files using ancient ciphers!
+  allowOutboundTraffic: false
+  containers:
+  - hostname: challenge
+    image: registry.k8s.swiss.dev/x3ctf-contrib/misc.hard.14.09e3e8c1/challenge:latest
+    resourceLimits:
+      cpu: '0.2'
+      memory: 200Mi
+    ports:
+    - port: 8080
+      protocol: tcp
+      appProtocol: http
+      type: publicHttpRoute
+    resourceRequests: {}
+    dynamicFlag:
+      content:
+        path: /flag
+    additionalCapabilities: []
+    environment: {}
+  attachments:
+  - fileName: envelope.tar.gz
+    downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/misc.hard.14.09e3e8c1/handout:latest
+  tags: []
+  dynamicFlagMode: leetify
+  displayName: envelope

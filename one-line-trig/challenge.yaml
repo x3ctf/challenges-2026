@@ -1,0 +1,16 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: one-line-trig
+spec:
+  categories:
+    - crypto
+  difficulty: medium
+  author: "Zukane"
+  flag: "x3c{its_just_lll_ofcourse_its_just_lll_bro_it_is_always_just_lll}"
+  flagFormat: "x3c{...}"
+  description: |
+    less is more
+  attachments:
+    - fileName: one-line-trig.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/crypto.medium.24.4ba60153/handout:latest

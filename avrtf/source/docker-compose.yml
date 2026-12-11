@@ -1,0 +1,7 @@
+services:
+  nginx:
+    build: .
+    ports:
+      - 80:80
+    environment:
+      - FLAG=x3ctf{test_flag}

@@ -1,0 +1,18 @@
+nodeSelector:
+  purpose: infra
+
+tolerations:
+  - key: purpose
+    value: infra
+    effect: NoSchedule
+    operator: Equal
+
+service:
+  type: NodePort
+
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    expose:
+      default: false

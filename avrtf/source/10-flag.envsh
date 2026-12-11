@@ -1,0 +1,7 @@
+#!/bin/sh
+if [ -n "$FLAG" ]; then
+    mkdir -p /usr/share/nginx/private/
+    printf '%s\n' "$FLAG" > /usr/share/nginx/private/flag.txt
+    chmod 444 /usr/share/nginx/private/flag.txt
+    unset FLAG
+fi

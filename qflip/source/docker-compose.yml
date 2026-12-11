@@ -1,0 +1,8 @@
+services:
+  challenge:
+    build:
+      context: .
+    environment:
+      - FLAG=x3c{Flipping_c0ins_lik3_4_qu4n7um_c0mput3r}
+    ports:
+      - "1337:1337"

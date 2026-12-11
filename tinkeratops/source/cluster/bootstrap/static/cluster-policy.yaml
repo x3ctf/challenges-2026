@@ -1,0 +1,79 @@
+# pin untrusted namespaces to the public node
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: pin-untrusted
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+  # 1️⃣ Mutate – force scheduling onto the public node.
+  - name: add-required-node-settings
+    match:
+      resources:
+        kinds:
+          - Pod
+        namespaces:
+          - team-pyroraptor
+          - team-gigantoraptor
+    mutate:
+      patchStrategicMerge:
+        spec:
+          nodeSelector:
+            purpose: public
+          tolerations:
+            - key: "purpose"
+              operator: "Equal"
+              value: "public"
+              effect: "NoSchedule"
+  # 2️⃣ Validate – nodeSelector must pin to purpose=public.
+  - name: require-public-node-selector
+    match:
+      resources:
+        kinds:
+          - Pod
+        namespaces:
+          - team-pyroraptor
+          - team-gigantoraptor
+    validate:
+      message: "Pods must be pinned to the public node (nodeSelector purpose=public)."
+      pattern:
+        spec:
+          nodeSelector:
+            purpose: public
+  # 3️⃣ Validate – block any extra nodeSelector keys (nodeSelector is a map, so
+  #    the mutate merges rather than replaces; users could otherwise add keys).
+  - name: deny-extra-node-selector
+    match:
+      resources:
+        kinds:
+          - Pod
+        namespaces:
+          - team-pyroraptor
+          - team-gigantoraptor
+    validate:
+      message: "Custom nodeSelector keys are not allowed in this namespace."
+      deny:
+        conditions:
+          any:
+            - key: "{{ request.object.spec.nodeSelector | keys(@) | length(@) }}"
+              operator: GreaterThan
+              value: 1
+  # 4️⃣ Validate – block extra tolerations (ignore the purpose toleration we
+  #    inject and the not-ready/unreachable tolerations the apiserver auto-adds).
+  - name: deny-extra-tolerations
+    match:
+      resources:
+        kinds:
+          - Pod
+        namespaces:
+          - team-pyroraptor
+          - team-gigantoraptor
+    validate:
+      message: "Only the purpose toleration is allowed in this namespace."
+      deny:
+        conditions:
+          any:
+            - key: "{{ request.object.spec.tolerations[?key != 'purpose' && key != 'node.kubernetes.io/not-ready' && key != 'node.kubernetes.io/unreachable'] | length(@) }}"
+              operator: GreaterThan
+              value: 0

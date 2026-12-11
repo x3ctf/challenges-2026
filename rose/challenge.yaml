@@ -1,0 +1,38 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: rose
+spec:
+  categories:
+    - pwn
+  difficulty: hard
+  author: pingotux
+  flag: x3ctf{leap_over_your_competition}
+  flagFormat: x3ctf{...}
+  description:
+    "A/D's need blazingly fast infra, but Rust is too mainstream for me.
+
+    "
+  allowOutboundTraffic: false
+  containers:
+    - hostname: challenge
+      image: registry.k8s.swiss.dev/x3ctf-contrib/pwn.hard.9.966838f2/challenge
+      environment: {}
+      resourceLimits:
+        cpu: "0.2"
+        memory: 200Mi
+      ports:
+        - port: 31337
+          protocol: tcp
+          type: publicTlsRoute
+      resourceRequests: {}
+      dynamicFlag:
+        content:
+          path: /flag
+      additionalCapabilities: []
+  attachments:
+    - fileName: rose.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/pwn.hard.9.966838f2/handout:latest
+  displayName: rose
+  dynamicFlagMode: leetify
+  tags: []

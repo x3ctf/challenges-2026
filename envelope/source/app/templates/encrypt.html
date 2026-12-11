@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+
+{% block title %}Encrypt{% endblock %}
+
+{% block content %}
+<h1>Encrypt</h1>
+{% if files %}
+<form method="post">
+    <label for="file">File</label>
+    <select name="file" id="file" required>
+        {% for file in files %}
+        <option value="{{ file['link'] }}">{{ file['name'] }}</option>
+        {% endfor %}
+    </select>
+    <label for="method">Encryption method</label>
+    <select name="method" id="method" required>
+        {% for method in methods %}
+        <option value="{{ method['brief'] }}">{{ method['name'] }}</option>
+        {% endfor %}
+    </select>
+    <input type="submit" value="Encrypt">
+</form>
+{% else %}
+<p>You don't have any encryptable files.</p>
+{% endif %}
+{% endblock %}

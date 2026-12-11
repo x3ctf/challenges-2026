@@ -1,0 +1,21 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: kittidev
+spec:
+  categories:
+  - misc
+  - web
+  difficulty: baby
+  author: rebane2001
+  flag: x3c{n1c3_j0b_n0w_g0_m4k3_s0m_c00l_tw3akz}
+  flagFormat: x3c{...}
+  description: 'I just jailbroke my phone, but there aren''t many Kittia tweaks for
+    it :c. Maybe you can help me create some more.
+
+    '
+  allowOutboundTraffic: false
+  containers: []
+  attachments: []
+  displayName: kittidev
+  tags: []

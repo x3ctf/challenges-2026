@@ -1,0 +1,47 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: larplusplus
+spec:
+  categories:
+    - pwn
+    - testing
+  difficulty: medium
+  author: "Epsilon"
+  flag: "x3c{ifthereisawaythereisalarpalitlleloreiwrotethisshitcodewheniwaslningcppwdymwas?}"
+  flagFormat: "x3c{...}"
+  description: |
+    Did anyone guess why the challenge name is this ?
+  allowOutboundTraffic: false
+  containers:
+    - hostname: larplusplus # DNS name that other containers in the same challenge can reach
+      image: registry.k8s.swiss.dev/x3ctf-contrib/pwn.medium.18.354fcf33/challenge:latest # replace with $REGISTRY/$repo/challenge:latest or whatever your container is
+      environment:
+        WHATEVER: VALUE
+      # generate dynamic flag with random suffix
+      dynamicFlag:
+        env:
+          name: FLAG
+      resourceLimits:  # make sure your application doesn't use more than those limits, otherwise increase them
+        cpu: "0.2"
+        memory: "200Mi"
+      ports:
+        - port: 1338
+          protocol: tcp # Must be either tcp/udp
+          appProtocol: tcp # Signal to the frontend how to connect. For web services, use http. If unsure, use tcp.
+          # Port type can be one of:
+          # - publicHttpRoute: Expose this service via HTTPS with automatic HTTP to HTTPS redirection
+          # - publicTlsRoute: Expose this service via a TLS-wrapped access
+          # - publicPort: Expose this service on a random high port
+          # - internalPort: Only expose this port for other containers, not to the public
+          type: publicTlsRoute
+    - hostname: db
+      image: postgres:latest
+      environment:
+        POSTGRES_USER: app-user
+        POSTGRES_PASSWORD: 53433df9bd806efed8df22d1
+        POSTGRES_DB: app
+  attachments:
+    - fileName: larp.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/pwn.medium.18.354fcf33/handout:latest
+

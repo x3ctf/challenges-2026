@@ -1,0 +1,44 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: nullcode
+spec:
+  displayName: \x00code
+  categories:
+    - misc
+    - pwn
+    - golf
+    - jail
+    - shellcoding
+  difficulty: medium
+  author: "xtea418"
+  # take a minute and appreciate that berg supports unicode chars in flag names
+  flag: "x3c{just_one_more_byte_bro_🥀🥀🥀}"
+  flagFormat: "x3c{...}"
+  # TODO: come up with a proper description
+  description: |
+    A bit of golf, a bit of jail, and a tiny bit of x86_64 shellcoding.
+  allowOutboundTraffic: false
+  containers:
+    - hostname: jail # DNS name that other containers in the same challenge can reach
+      image: registry.k8s.swiss.dev/x3ctf-contrib/misc.medium.35.ecfdbf34/challenge:latest # replace with $REGISTRY/$repo/challenge:latest or whatever your container is
+
+      dynamicFlag:
+        executable:
+          path: /readflag
+          # NOTE: the example from the docs is not accepted by the platform?
+          # mode: 0o111 # --x--x--x
+          mode: 73 # --x--x--x
+
+      resourceLimits:  # make sure your application doesn't use more than those limits, otherwise increase them
+        cpu: "0.1"
+        memory: "128Mi"
+      ports:
+        - port: 1337
+          protocol: tcp
+          appProtocol: tcp
+          type: publicTlsRoute
+
+  attachments:
+    - fileName: nullbox.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/misc.medium.35.ecfdbf34/handout:latest

@@ -1,0 +1,35 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: cool-theory
+spec:
+  categories:
+  - crypto
+  difficulty: medium
+  author: dagurb
+  flag: x3c{maybe_the_real_parameters_were_the_algorithms_we_made_along_the_way}
+  flagFormat: x3c{...}
+  description: Sourceless web? Nah I prefer param-less crypto
+  allowOutboundTraffic: false
+  containers:
+  - hostname: challenge
+    image: registry.k8s.swiss.dev/x3ctf-contrib/crypto.medium.17.f738a391/challenge:latest
+    dynamicFlag:
+      env:
+        name: FLAG
+    resourceLimits:
+      cpu: '0.2'
+      memory: 200Mi
+    ports:
+    - port: 1337
+      protocol: tcp
+      appProtocol: tcp
+      type: publicTlsRoute
+    resourceRequests: {}
+    additionalCapabilities: []
+    environment: {}
+  attachments:
+  - fileName: handout.tar.gz
+    downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/crypto.medium.17.f738a391/handout:latest
+  tags: []
+  dynamicFlagMode: suffix

@@ -1,0 +1,9 @@
+services:
+  lisp:
+    image: lisp:latest
+    build:
+      context: .
+    environment:
+      - FLAG=x3c{fake_flag}
+    ports:
+      - "5000:5000"

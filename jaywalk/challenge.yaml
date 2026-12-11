@@ -1,0 +1,16 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: jaywalk
+spec:
+  categories:
+    - crypto
+  difficulty: easy
+  author: "Zukane"
+  flag: "x3c{j_walked_right_home}"
+  flagFormat: "x3c{...}"
+  description: |
+    If you're gonna jaywalk, you better look both ways
+  attachments:
+    - fileName: jaywalk.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/crypto.easy.25.1ffc6ad6/handout:latest

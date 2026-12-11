@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}Home{% endblock %}
+
+{% block content %}
+<h1>Files</h1>
+<div id="files">
+    {% for file in files %}
+    <div class="file">
+        <h2><a href="/files/{{ file['link'] }}">{{ file['name'] }}</a></h2>
+        <p>Encryption status: {{ file['status'] }}</p>
+    </div>
+    {% else %}
+    <p>You haven't uploaded any files yet.</p>
+    {% endfor %}
+</div>
+{% endblock %}

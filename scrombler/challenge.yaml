@@ -1,0 +1,24 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: scrombler
+spec:
+  categories:
+  - rev
+  difficulty: easy
+  author: tritoke
+  flag: x3c{why_would_arnold_do_this_to_my_little_baby_😭}
+  flagFormat: x3c{...}
+  description: 'Arnold Schwarzenegger just bust down my wall and scrambled up my poor
+    cat!
+
+    Please help me get her back!!!
+
+    '
+  allowOutboundTraffic: false
+  attachments:
+  - fileName: scrombler.tar.gz
+    downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/rev.easy.29.a22f5a9a/handout:latest
+  containers: []
+  displayName: scrombler
+  tags: []

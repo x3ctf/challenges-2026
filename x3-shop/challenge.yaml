@@ -1,0 +1,87 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: x3-shop
+spec:
+  displayName: x3 Shop
+  categories:
+    - web
+  difficulty: hard
+  author: Macabely & Jorian
+  flag: x3c{h4v3n_w4s_n3v3r_s4f3}
+  flagFormat: x3c{...}
+  description: |
+    x3 Shop checks every link you send. Its CDN is fast, its DNS is faster.<br><hr>
+    <i>Note: if you cannot reach the <code>nc</code> services, try overriding <code>167.233.199.32 challs.x3c.tf</code> in your hosts file. We are working on a fix.</i>
+  
+    recently, chrome released https://blog.google/security/https-by-defau/ and it works on every http port from the bot side. You need to find a way to bypass it (may require a small chrome 0day : ))
+  allowOutboundTraffic: true
+  containers:
+    - hostname: web
+      image: registry.k8s.swiss.dev/x3ctf-contrib/web.hard.27.4bde42e2/web:latest
+      dynamicFlag:
+        env:
+          name: FLAG
+      environment:
+        ADMIN_PASSWORD: d7191e73b2c0c7a2710f3d1b5b3a54fc689c
+      resourceLimits:
+        cpu: "0.2"
+        memory: 128Mi
+      ports:
+        - name: shop
+          port: 8080
+          protocol: tcp
+          appProtocol: http
+          type: publicHttpRoute
+        - name: cdn
+          port: 80
+          protocol: tcp
+          appProtocol: http
+          type: publicPort
+        - port: 443
+          protocol: tcp
+          appProtocol: tcp
+          type: internalPort
+      resourceRequests: {}
+      additionalCapabilities: []
+    - hostname: bot
+      image: registry.k8s.swiss.dev/x3ctf-contrib/web.hard.27.4bde42e2/bot:latest
+      environment:
+        ADMIN_PASSWORD: d7191e73b2c0c7a2710f3d1b5b3a54fc689c
+        WEB_HOST: web
+        DNS_HOST: dns
+        DNS_PORT: "53"
+      resourceLimits:
+        cpu: "1"
+        memory: 1Gi
+      ports:
+        - name: bot
+          port: 3000
+          protocol: tcp
+          appProtocol: http
+          type: publicHttpRoute
+      resourceRequests: {}
+      additionalCapabilities: []
+    - hostname: dns
+      image: registry.k8s.swiss.dev/x3ctf-contrib/web.hard.27.4bde42e2/dns:latest
+      environment:
+        WEB_HOST: web
+        DNS_PORT: "53"
+      resourceLimits:
+        cpu: "0.2"
+        memory: 128Mi
+      ports:
+        - name: dns
+          port: 53
+          protocol: udp
+          appProtocol: tcp
+          type: publicPort
+        - port: 80
+          protocol: tcp
+          appProtocol: http
+          type: internalPort
+      resourceRequests: {}
+      additionalCapabilities: []
+  attachments:
+    - fileName: x3-shop.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/web.hard.27.4bde42e2/handout:latest

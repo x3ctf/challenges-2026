@@ -1,0 +1,18 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: bmp
+spec:
+  categories:
+  - misc
+  difficulty: medium
+  author: NoRelect
+  flag: x3c{9778392782fd0a9534f4f19ab8c6e4b7}
+  flagFormat: x3c{...}
+  description: 'Yes. Another image file format stego. Last one? I don''t think so.'
+  allowOutboundTraffic: false
+  containers: []
+  attachments:
+  - fileName: bmp.tar.gz
+    downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/misc.medium.4.b12accbc/handout:latest
+  tags: []

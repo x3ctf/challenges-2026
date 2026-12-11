@@ -1,0 +1,726 @@
+diff --git a/src/cmd/internal/obj/x86/obj6.go b/src/cmd/internal/obj/x86/obj6.go
+index c86fa770e8..2e24b4c4b4 100644
+--- a/src/cmd/internal/obj/x86/obj6.go
++++ b/src/cmd/internal/obj/x86/obj6.go
+@@ -31,15 +31,16 @@
+ package x86
+ 
+ import (
+-	"cmd/internal/obj"
+-	"cmd/internal/objabi"
+-	"cmd/internal/src"
+-	"cmd/internal/sys"
+ 	"internal/abi"
+ 	"log"
+ 	"math"
+ 	"path"
+ 	"strings"
++
++	"cmd/internal/obj"
++	"cmd/internal/objabi"
++	"cmd/internal/src"
++	"cmd/internal/sys"
+ )
+ 
+ func CanUse1InsnTLS(ctxt *obj.Link) bool {
+@@ -195,7 +196,7 @@ func progedit(ctxt *obj.Link, p *obj.Prog, newprog obj.ProgAlloc) {
+ 
+ 		// Load the module's 32-bit TLS index, zero-extending it on amd64.
+ 		p.As = AMOVL
+-		p.From = obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: ctxt.Lookup("_tls_index")}
++		p.From = obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: ctxt.Lookup("runtime.tls_g")}
+ 
+ 		q := obj.Appendp(p, newprog)
+ 		q.As = mov
+@@ -1230,12 +1231,14 @@ func stacksplit(ctxt *obj.Link, cursym *obj.LSym, p *obj.Prog, newprog obj.ProgA
+ func isR15(r int16) bool {
+ 	return r == REG_R15 || r == REG_R15B
+ }
++
+ func addrMentionsR15(a *obj.Addr) bool {
+ 	if a == nil {
+ 		return false
+ 	}
+ 	return isR15(a.Reg) || isR15(a.Index)
+ }
++
+ func progMentionsR15(p *obj.Prog) bool {
+ 	return addrMentionsR15(&p.From) || addrMentionsR15(&p.To) || isR15(p.Reg) || addrMentionsR15(p.GetFrom3())
+ }
+@@ -1246,6 +1249,7 @@ func addrUsesGlobal(a *obj.Addr) bool {
+ 	}
+ 	return a.Name == obj.NAME_EXTERN && !a.Sym.Local()
+ }
++
+ func progUsesGlobal(p *obj.Prog) bool {
+ 	if p.As == obj.ACALL || p.As == obj.ATEXT || p.As == obj.AFUNCDATA || p.As == obj.ARET || p.As == obj.AJMP {
+ 		// These opcodes don't use a GOT to access their argument (see rewriteToUseGot),
+diff --git a/src/cmd/link/internal/amd64/obj.go b/src/cmd/link/internal/amd64/obj.go
+index 20d2710ee1..86132ad3c1 100644
+--- a/src/cmd/link/internal/amd64/obj.go
++++ b/src/cmd/link/internal/amd64/obj.go
+@@ -108,6 +108,7 @@ func archinit(ctxt *ld.Link) {
+ 		objabi.Hnetbsd,    /* netbsd */
+ 		objabi.Hopenbsd,   /* openbsd */
+ 		objabi.Hdragonfly, /* dragonfly */
++		objabi.Hwindows,   /* windows */
+ 		objabi.Hsolaris:   /* solaris */
+ 		ld.Elfinit(ctxt)
+ 
+@@ -125,9 +126,5 @@ func archinit(ctxt *ld.Link) {
+ 				*ld.FlagTextAddr = int64(ld.HEADR)
+ 			}
+ 		}
+-
+-	case objabi.Hwindows: /* PE executable */
+-		// ld.HEADR, ld.FlagTextAddr, ld.FlagRound are set in ld.Peinit
+-		return
+ 	}
+ }
+diff --git a/src/cmd/link/internal/ld/asmb.go b/src/cmd/link/internal/ld/asmb.go
+index f39daab3c2..84fec7eafe 100644
+--- a/src/cmd/link/internal/ld/asmb.go
++++ b/src/cmd/link/internal/ld/asmb.go
+@@ -5,12 +5,13 @@
+ package ld
+ 
+ import (
+-	"cmd/internal/objabi"
+-	"cmd/link/internal/loader"
+-	"cmd/link/internal/sym"
+ 	"fmt"
+ 	"runtime"
+ 	"sync"
++
++	"cmd/internal/objabi"
++	"cmd/link/internal/loader"
++	"cmd/link/internal/sym"
+ )
+ 
+ // Assembling the binary is broken into two steps:
+@@ -101,10 +102,6 @@ func asmb2(ctxt *Link) {
+ 	case objabi.Hplan9:
+ 		asmbPlan9(ctxt)
+ 
+-	// PE
+-	case objabi.Hwindows:
+-		asmbPe(ctxt)
+-
+ 	// Xcoff
+ 	case objabi.Haix:
+ 		asmbXcoff(ctxt)
+@@ -113,6 +110,7 @@ func asmb2(ctxt *Link) {
+ 	case objabi.Hdragonfly,
+ 		objabi.Hfreebsd,
+ 		objabi.Hlinux,
++		objabi.Hwindows,
+ 		objabi.Hnetbsd,
+ 		objabi.Hopenbsd,
+ 		objabi.Hsolaris:
+diff --git a/src/cmd/link/internal/ld/data.go b/src/cmd/link/internal/ld/data.go
+index 57bf61cbae..2b564b9360 100644
+--- a/src/cmd/link/internal/ld/data.go
++++ b/src/cmd/link/internal/ld/data.go
+@@ -33,12 +33,6 @@ package ld
+ 
+ import (
+ 	"bytes"
+-	"cmd/internal/gcprog"
+-	"cmd/internal/objabi"
+-	"cmd/internal/sys"
+-	"cmd/link/internal/loader"
+-	"cmd/link/internal/loadpe"
+-	"cmd/link/internal/sym"
+ 	"compress/zlib"
+ 	"debug/elf"
+ 	"encoding/binary"
+@@ -52,6 +46,13 @@ import (
+ 	"strings"
+ 	"sync"
+ 	"sync/atomic"
++
++	"cmd/internal/gcprog"
++	"cmd/internal/objabi"
++	"cmd/internal/sys"
++	"cmd/link/internal/loader"
++	"cmd/link/internal/loadpe"
++	"cmd/link/internal/sym"
+ )
+ 
+ // isRuntimeDepPkg reports whether pkg is the runtime package or its dependency.
+@@ -412,7 +413,7 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
+ 			if rt == objabi.R_PEIMAGEOFF {
+ 				// The R_PEIMAGEOFF offset is a RVA, so subtract
+ 				// the base address for the executable.
+-				o -= PEBASE
++				// o -= PEBASE
+ 			}
+ 
+ 			// On amd64, 4-byte offsets will be sign-extended, so it is impossible to
+@@ -1125,7 +1126,6 @@ func writeBlocks(ctxt *Link, out *OutBuf, sem chan int, ldr *loader.Loader, syms
+ }
+ 
+ func writeBlock(ctxt *Link, out *OutBuf, ldr *loader.Loader, syms []loader.Sym, addr, size int64, pad []byte) {
+-
+ 	st := ctxt.makeRelocSymState()
+ 
+ 	// This doesn't distinguish the memory size from the file
+@@ -1674,7 +1674,6 @@ func (state *dodataState) setSymType(s loader.Sym, kind sym.SymKind) {
+ }
+ 
+ func (ctxt *Link) dodata(symGroupType []sym.SymKind) {
+-
+ 	// Give zeros sized symbols space if necessary.
+ 	fixZeroSizedSymbols(ctxt)
+ 
+@@ -1926,7 +1925,6 @@ func (state *dodataState) allocateSingleSymSections(seg *sym.Segment, symn sym.S
+ // a new sym type to apply to each sym during the assignment, and
+ // "rwx" holds section permissions.
+ func (state *dodataState) allocateNamedSectionAndAssignSyms(seg *sym.Segment, secName string, symn sym.SymKind, forceType sym.SymKind, rwx int) *sym.Section {
+-
+ 	sect := state.allocateNamedDataSection(seg, secName, []sym.SymKind{symn}, rwx)
+ 	state.assignDsymsToSection(sect, state.data[symn], forceType, aligndatsize)
+ 	return sect
+@@ -1949,7 +1947,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 		sym.SWINDOWS,
+ 	}
+ 	for _, symn := range writable {
+-		state.allocateSingleSymSections(&Segdata, symn, sym.SDATA, 06)
++		state.allocateSingleSymSections(&Segdata, symn, sym.SDATA, 0o6)
+ 	}
+ 	ldr := ctxt.loader
+ 
+@@ -1961,7 +1959,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 			Errorf("internal error: more than one SMODULEDATA symbol")
+ 		}
+ 		s := state.data[sym.SMODULEDATA][0]
+-		sect := addsection(ldr, ctxt.Arch, &Segdata, ".go.module", 06)
++		sect := addsection(ldr, ctxt.Arch, &Segdata, ".go.module", 0o6)
+ 		sect.Align = symalign(ldr, s)
+ 		state.datsize = Rnd(state.datsize, int64(sect.Align))
+ 		sect.Vaddr = uint64(state.datsize)
+@@ -1975,14 +1973,14 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 
+ 	// writable .got (note that for PIE binaries .got goes in relro)
+ 	if len(state.data[sym.SELFGOT]) > 0 {
+-		state.allocateNamedSectionAndAssignSyms(&Segdata, ".got", sym.SELFGOT, sym.SDATA, 06)
++		state.allocateNamedSectionAndAssignSyms(&Segdata, ".got", sym.SELFGOT, sym.SDATA, 0o6)
+ 	}
+ 	if len(state.data[sym.SMACHOGOT]) > 0 {
+-		state.allocateNamedSectionAndAssignSyms(&Segdata, ".got", sym.SMACHOGOT, sym.SDATA, 06)
++		state.allocateNamedSectionAndAssignSyms(&Segdata, ".got", sym.SMACHOGOT, sym.SDATA, 0o6)
+ 	}
+ 
+ 	/* pointer-free data */
+-	sect := state.allocateNamedSectionAndAssignSyms(&Segdata, ".noptrdata", sym.SNOPTRDATA, sym.SDATA, 06)
++	sect := state.allocateNamedSectionAndAssignSyms(&Segdata, ".noptrdata", sym.SNOPTRDATA, sym.SDATA, 0o6)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.noptrdata", 0), sect)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.enoptrdata", 0), sect)
+ 
+@@ -2006,11 +2004,11 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 	}
+ 
+ 	if hasinitarr && len(state.data[sym.SINITARR]) > 0 {
+-		state.allocateNamedSectionAndAssignSyms(&Segdata, ".init_array", sym.SINITARR, sym.Sxxx, 06)
++		state.allocateNamedSectionAndAssignSyms(&Segdata, ".init_array", sym.SINITARR, sym.Sxxx, 0o6)
+ 	}
+ 
+ 	/* data */
+-	sect = state.allocateNamedSectionAndAssignSyms(&Segdata, ".data", sym.SDATA, sym.SDATA, 06)
++	sect = state.allocateNamedSectionAndAssignSyms(&Segdata, ".data", sym.SDATA, sym.SDATA, 0o6)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.data", 0), sect)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.edata", 0), sect)
+ 
+@@ -2028,7 +2026,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 	sect.Length = uint64(state.datsize) - sect.Vaddr
+ 
+ 	/* bss */
+-	sect = state.allocateNamedSectionAndAssignSyms(&Segdata, ".bss", sym.SBSS, sym.Sxxx, 06)
++	sect = state.allocateNamedSectionAndAssignSyms(&Segdata, ".bss", sym.SBSS, sym.Sxxx, 0o6)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.bss", 0), sect)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.ebss", 0), sect)
+ 	bssGcEnd := state.datsize - int64(sect.Vaddr)
+@@ -2052,7 +2050,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 	}
+ 
+ 	/* pointer-free bss */
+-	sect = state.allocateNamedSectionAndAssignSyms(&Segdata, ".noptrbss", sym.SNOPTRBSS, sym.Sxxx, 06)
++	sect = state.allocateNamedSectionAndAssignSyms(&Segdata, ".noptrbss", sym.SNOPTRBSS, sym.Sxxx, 0o6)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.noptrbss", 0), sect)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.enoptrbss", 0), sect)
+ 
+@@ -2083,7 +2081,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 
+ 	// Coverage instrumentation counters for libfuzzer.
+ 	if len(state.data[sym.SLIBFUZZER_8BIT_COUNTER]) > 0 {
+-		sect := state.allocateNamedSectionAndAssignSyms(&Segdata, ".go.fuzzcntrs", sym.SLIBFUZZER_8BIT_COUNTER, sym.Sxxx, 06)
++		sect := state.allocateNamedSectionAndAssignSyms(&Segdata, ".go.fuzzcntrs", sym.SLIBFUZZER_8BIT_COUNTER, sym.Sxxx, 0o6)
+ 		ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.__start___sancov_cntrs", 0), sect)
+ 		ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.__stop___sancov_cntrs", 0), sect)
+ 		ldr.SetSymSect(ldr.LookupOrCreateSym("internal/fuzz._counters", 0), sect)
+@@ -2097,7 +2095,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 		var sect *sym.Section
+ 		// FIXME: not clear why it is sometimes necessary to suppress .tbss section creation.
+ 		if (ctxt.IsELF || ctxt.HeadType == objabi.Haix) && (ctxt.LinkMode == LinkExternal || !*FlagD) {
+-			sect = addsection(ldr, ctxt.Arch, &Segdata, ".tbss", 06)
++			sect = addsection(ldr, ctxt.Arch, &Segdata, ".tbss", 0o6)
+ 			sect.Align = int32(ctxt.Arch.PtrSize)
+ 			// FIXME: why does this need to be set to zero?
+ 			sect.Vaddr = 0
+@@ -2144,11 +2142,11 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 		culprit := ldr.SymName(state.data[sym.STEXT][0])
+ 		Errorf("dodata found an sym.STEXT symbol: %s", culprit)
+ 	}
+-	state.allocateSingleSymSections(&Segtext, sym.SELFRXSECT, sym.SRODATA, 05)
+-	state.allocateSingleSymSections(&Segtext, sym.SMACHOPLT, sym.SRODATA, 05)
++	state.allocateSingleSymSections(&Segtext, sym.SELFRXSECT, sym.SRODATA, 0o5)
++	state.allocateSingleSymSections(&Segtext, sym.SMACHOPLT, sym.SRODATA, 0o5)
+ 
+ 	/* read-only data */
+-	sect = state.allocateNamedDataSection(segro, ".rodata", sym.ReadOnly, 04)
++	sect = state.allocateNamedDataSection(segro, ".rodata", sym.ReadOnly, 0o4)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.rodata", 0), sect)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.erodata", 0), sect)
+ 	for _, symn := range sym.ReadOnly {
+@@ -2168,7 +2166,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 	}
+ 
+ 	/* gopclntab */
+-	sect = state.allocateNamedSectionAndAssignSyms(segro, ".gopclntab", sym.SPCLNTAB, sym.SRODATA, 04)
++	sect = state.allocateNamedSectionAndAssignSyms(segro, ".gopclntab", sym.SPCLNTAB, sym.SRODATA, 0o4)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.pclntab", 0), sect)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.pcheader", 0), sect)
+ 	ldr.SetSymSect(ldr.LookupOrCreateSym("runtime.funcnametab", 0), sect)
+@@ -2184,7 +2182,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 	}
+ 
+ 	/* read-only ELF, Mach-O sections */
+-	state.allocateSingleSymSections(segro, sym.SELFROSECT, sym.SRODATA, 04)
++	state.allocateSingleSymSections(segro, sym.SELFROSECT, sym.SRODATA, 0o4)
+ 
+ 	// Read-only data that may require dynamic relocations at run time.
+ 	//
+@@ -2192,7 +2190,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 	// mprotect sections after relocations are applied by giving them write
+ 	// permissions in the object file and calling them ".data.rel.ro.FOO".
+ 
+-	relroPerm := 04
++	relroPerm := 0o4
+ 	genrelrosecname := func(suffix string) string {
+ 		if suffix == "" {
+ 			return ".rodata"
+@@ -2215,7 +2213,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ 			state.datsize = 0
+ 		}
+ 
+-		relroPerm = 06
++		relroPerm = 0o6
+ 
+ 		if !ctxt.IsDarwin() { // We don't need the special names on darwin.
+ 			genrelrosecname = func(suffix string) string {
+@@ -2306,14 +2304,13 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
+ // allocateDwarfSections allocates sym.Section objects for DWARF
+ // symbols, and assigns symbols to sections.
+ func (state *dodataState) allocateDwarfSections(ctxt *Link) {
+-
+ 	alignOne := func(state *dodataState, datsize int64, s loader.Sym) int64 { return datsize }
+ 
+ 	ldr := ctxt.loader
+ 	for i := 0; i < len(dwarfp); i++ {
+ 		// First the section symbol.
+ 		s := dwarfp[i].secSym()
+-		sect := state.allocateNamedDataSection(&Segdwarf, ldr.SymName(s), []sym.SymKind{}, 04)
++		sect := state.allocateNamedDataSection(&Segdwarf, ldr.SymName(s), []sym.SymKind{}, 0o4)
+ 		ldr.SetSymSect(s, sect)
+ 		sect.Sym = s
+ 		curType := ldr.SymType(s)
+@@ -2342,12 +2339,12 @@ func (state *dodataState) allocateDwarfSections(ctxt *Link) {
+ // symbols, and assigns symbols to sections.
+ func (state *dodataState) allocateSEHSections(ctxt *Link) {
+ 	if len(sehp.pdata) > 0 {
+-		sect := state.allocateNamedDataSection(&Segpdata, ".pdata", []sym.SymKind{}, 04)
++		sect := state.allocateNamedDataSection(&Segpdata, ".pdata", []sym.SymKind{}, 0o4)
+ 		state.assignDsymsToSection(sect, sehp.pdata, sym.SRODATA, aligndatsize)
+ 		state.checkdatsize(sym.SSEHSECT)
+ 	}
+ 	if len(sehp.xdata) > 0 {
+-		sect := state.allocateNamedDataSection(&Segxdata, ".xdata", []sym.SymKind{}, 04)
++		sect := state.allocateNamedDataSection(&Segxdata, ".xdata", []sym.SymKind{}, 0o4)
+ 		state.assignDsymsToSection(sect, sehp.xdata, sym.SRODATA, aligndatsize)
+ 		state.checkdatsize(sym.SSEHSECT)
+ 	}
+@@ -2681,7 +2678,7 @@ func appendString(data []byte, s string) []byte {
+ 
+ // assign addresses to text
+ func (ctxt *Link) textaddress() {
+-	addsection(ctxt.loader, ctxt.Arch, &Segtext, ".text", 05)
++	addsection(ctxt.loader, ctxt.Arch, &Segtext, ".text", 0o5)
+ 
+ 	// Assign PCs in text segment.
+ 	// Could parallelize, by assigning to text
+@@ -2936,7 +2933,7 @@ func assignAddress(ctxt *Link, sect *sym.Section, n int, s loader.Sym, va uint64
+ 			sect.Length = va - sect.Vaddr
+ 
+ 			// Create new section, set the starting Vaddr
+-			sect = addsection(ctxt.loader, ctxt.Arch, &Segtext, ".text", 05)
++			sect = addsection(ctxt.loader, ctxt.Arch, &Segtext, ".text", 0o5)
+ 
+ 			sect.Vaddr = va
+ 			sect.Align = sectAlign
+@@ -3025,7 +3022,7 @@ func (ctxt *Link) address() []*sym.Segment {
+ 
+ 	va := uint64(*FlagTextAddr)
+ 	order = append(order, &Segtext)
+-	Segtext.Rwx = 05
++	Segtext.Rwx = 0o5
+ 	Segtext.Vaddr = va
+ 	for i, s := range Segtext.Sections {
+ 		va = uint64(Rnd(int64(va), int64(s.Align)))
+@@ -3065,7 +3062,7 @@ func (ctxt *Link) address() []*sym.Segment {
+ 		va = uint64(Rnd(int64(va), *FlagRound))
+ 
+ 		order = append(order, &Segrodata)
+-		Segrodata.Rwx = 04
++		Segrodata.Rwx = 0o4
+ 		Segrodata.Vaddr = va
+ 		for _, s := range Segrodata.Sections {
+ 			va = uint64(Rnd(int64(va), int64(s.Align)))
+@@ -3085,7 +3082,7 @@ func (ctxt *Link) address() []*sym.Segment {
+ 		}
+ 
+ 		order = append(order, &Segrelrodata)
+-		Segrelrodata.Rwx = 06
++		Segrelrodata.Rwx = 0o6
+ 		Segrelrodata.Vaddr = va
+ 		for _, s := range Segrelrodata.Sections {
+ 			va = uint64(Rnd(int64(va), int64(s.Align)))
+@@ -3104,7 +3101,7 @@ func (ctxt *Link) address() []*sym.Segment {
+ 		va += uint64(XCOFFDATABASE) - uint64(XCOFFTEXTBASE)
+ 	}
+ 	order = append(order, &Segdata)
+-	Segdata.Rwx = 06
++	Segdata.Rwx = 0o6
+ 	if *FlagDataAddr != -1 {
+ 		Segdata.Vaddr = uint64(*FlagDataAddr)
+ 		va = Segdata.Vaddr
+@@ -3148,7 +3145,7 @@ func (ctxt *Link) address() []*sym.Segment {
+ 	if len(Segpdata.Sections) > 0 {
+ 		va = uint64(Rnd(int64(va), *FlagRound))
+ 		order = append(order, &Segpdata)
+-		Segpdata.Rwx = 04
++		Segpdata.Rwx = 0o4
+ 		Segpdata.Vaddr = va
+ 		// Segpdata.Sections is intended to contain just one section.
+ 		// Loop through the slice anyway for consistency.
+@@ -3163,7 +3160,7 @@ func (ctxt *Link) address() []*sym.Segment {
+ 	if len(Segxdata.Sections) > 0 {
+ 		va = uint64(Rnd(int64(va), *FlagRound))
+ 		order = append(order, &Segxdata)
+-		Segxdata.Rwx = 04
++		Segxdata.Rwx = 0o4
+ 		Segxdata.Vaddr = va
+ 		// Segxdata.Sections is intended to contain just one section.
+ 		// Loop through the slice anyway for consistency.
+@@ -3177,7 +3174,7 @@ func (ctxt *Link) address() []*sym.Segment {
+ 
+ 	va = uint64(Rnd(int64(va), *FlagRound))
+ 	order = append(order, &Segdwarf)
+-	Segdwarf.Rwx = 06
++	Segdwarf.Rwx = 0o6
+ 	Segdwarf.Vaddr = va
+ 	for i, s := range Segdwarf.Sections {
+ 		vlen := int64(s.Length)
+diff --git a/src/cmd/link/internal/ld/lib.go b/src/cmd/link/internal/ld/lib.go
+index ed941cd0a4..1935be1254 100644
+--- a/src/cmd/link/internal/ld/lib.go
++++ b/src/cmd/link/internal/ld/lib.go
+@@ -435,7 +435,6 @@ func exitIfErrors() {
+ 		mayberemoveoutfile()
+ 		Exit(2)
+ 	}
+-
+ }
+ 
+ func errorexit() {
+@@ -826,7 +825,7 @@ func (ctxt *Link) linksetup() {
+ 
+ 	// Recalculate pe parameters now that we have ctxt.LinkMode set.
+ 	if ctxt.HeadType == objabi.Hwindows {
+-		Peinit(ctxt)
++		// Peinit(ctxt)
+ 	}
+ 
+ 	if ctxt.LinkMode == LinkExternal {
+@@ -1385,7 +1384,7 @@ func writeGDBLinkerScript() string {
+ }
+ INSERT AFTER .debug_types;
+ `
+-	err := os.WriteFile(path, []byte(src), 0666)
++	err := os.WriteFile(path, []byte(src), 0o666)
+ 	if err != nil {
+ 		Errorf("WriteFile %s failed: %v", name, err)
+ 	}
+@@ -2152,7 +2151,7 @@ func (ctxt *Link) hostlink() {
+ 		dsym := filepath.Join(*flagTmpdir, "go.dwarf")
+ 		if *FlagSplitDWARF {
+ 			dsym = filepath.Join(*flagOutfile+".dSYM", "Contents", "Resources", "DWARF", filepath.Base(*flagOutfile))
+-			if err := os.MkdirAll(filepath.Dir(dsym), 0777); err != nil {
++			if err := os.MkdirAll(filepath.Dir(dsym), 0o777); err != nil {
+ 				Exitf("fail to create dSYM dir: %v", err)
+ 			}
+ 		}
+@@ -2163,7 +2162,7 @@ func (ctxt *Link) hostlink() {
+ 		// even if it is not empty. We still need our tmpdir, so give a
+ 		// subdirectory to dsymutil.
+ 		dsymDir := filepath.Join(*flagTmpdir, "dsymutil")
+-		err := os.MkdirAll(dsymDir, 0777)
++		err := os.MkdirAll(dsymDir, 0o777)
+ 		if err != nil {
+ 			Exitf("fail to create temp dir: %v", err)
+ 		}
+@@ -2180,7 +2179,7 @@ func (ctxt *Link) hostlink() {
+ 		}
+ 		// Remove STAB (symbolic debugging) symbols after we are done with them (by dsymutil).
+ 		// They contain temporary file paths and make the build not reproducible.
+-		var stripArgs = []string{"-S"}
++		stripArgs := []string{"-S"}
+ 		if debug_s {
+ 			// We are generating a binary with symbol table suppressed.
+ 			// Suppress local symbols. We need to keep dynamically exported
+@@ -2242,7 +2241,7 @@ func (ctxt *Link) passLongArgsInResponseFile(argv []string, altLinker string) []
+ 
+ 	// Only use response files if they are supported.
+ 	response := filepath.Join(*flagTmpdir, "response")
+-	if err := os.WriteFile(response, nil, 0644); err != nil {
++	if err := os.WriteFile(response, nil, 0o644); err != nil {
+ 		log.Fatalf("failed while testing response file: %v", err)
+ 	}
+ 	if !linkerFlagSupported(ctxt.Arch, ctxt.extld(), altLinker, "@"+response) {
+@@ -2263,7 +2262,7 @@ func (ctxt *Link) passLongArgsInResponseFile(argv []string, altLinker string) []
+ 		// The external linker response file supports quoted strings.
+ 		fmt.Fprintf(&buf, "%q\n", arg)
+ 	}
+-	if err := os.WriteFile(response, buf.Bytes(), 0644); err != nil {
++	if err := os.WriteFile(response, buf.Bytes(), 0o644); err != nil {
+ 		log.Fatalf("failed while writing response file: %v", err)
+ 	}
+ 	if ctxt.Debugvlog != 0 {
+@@ -2282,7 +2281,7 @@ func linkerFlagSupported(arch *sys.Arch, linker []string, altLinker, flag string
+ 	}
+ 	createTrivialCOnce.Do(func() {
+ 		src := filepath.Join(*flagTmpdir, "trivial.c")
+-		if err := os.WriteFile(src, []byte("int main() { return 0; }"), 0666); err != nil {
++		if err := os.WriteFile(src, []byte("int main() { return 0; }"), 0o666); err != nil {
+ 			Errorf("WriteFile trivial.c failed: %v", err)
+ 		}
+ 	})
+@@ -2329,7 +2328,7 @@ typedef unsigned long uintptr;
+ #endif
+ const uintptr _load_config_used[2] = { sizeof(_load_config_used), 0 };
+ int main() { return 0; }
+-`), 0666); err != nil {
++`), 0o666); err != nil {
+ 		return false
+ 	}
+ 
+@@ -2827,7 +2826,7 @@ func ldshlibsyms(ctxt *Link, shlib string) {
+ 	}
+ 	// Keep the file open as decodetypeGcprog needs to read from it.
+ 	// TODO: fix. Maybe mmap the file.
+-	//defer f.Close()
++	// defer f.Close()
+ 
+ 	hash, err := readnote(f, ELF_NOTE_GO_NAME, ELF_NOTE_GOABIHASH_TAG)
+ 	if err != nil {
+@@ -3242,7 +3241,7 @@ func captureHostObj(h *Hostobj) {
+ 	// Write the info file.
+ 	info := fmt.Sprintf("pkg: %s\npn: %s\nfile: %s\noff: %d\nlen: %d\n",
+ 		h.pkg, h.pn, h.file, h.off, h.length)
+-	if err := os.WriteFile(ipath, []byte(info), 0666); err != nil {
++	if err := os.WriteFile(ipath, []byte(info), 0o666); err != nil {
+ 		log.Fatalf("error writing captured host obj info %s: %v", ipath, err)
+ 	}
+ 
+@@ -3260,7 +3259,7 @@ func captureHostObj(h *Hostobj) {
+ 	}
+ 
+ 	// Write the object file.
+-	if err := os.WriteFile(opath, readObjData(), 0666); err != nil {
++	if err := os.WriteFile(opath, readObjData(), 0o666); err != nil {
+ 		log.Fatalf("error writing captured host object %s: %v", opath, err)
+ 	}
+ 
+diff --git a/src/cmd/link/internal/ld/pe.go b/src/cmd/link/internal/ld/pe.go
+index f635c9719e..3a6db028cd 100644
+--- a/src/cmd/link/internal/ld/pe.go
++++ b/src/cmd/link/internal/ld/pe.go
+@@ -9,10 +9,6 @@ package ld
+ 
+ import (
+ 	"bytes"
+-	"cmd/internal/objabi"
+-	"cmd/internal/sys"
+-	"cmd/link/internal/loader"
+-	"cmd/link/internal/sym"
+ 	"debug/pe"
+ 	"encoding/binary"
+ 	"fmt"
+@@ -24,6 +20,11 @@ import (
+ 	"sort"
+ 	"strconv"
+ 	"strings"
++
++	"cmd/internal/objabi"
++	"cmd/internal/sys"
++	"cmd/link/internal/loader"
++	"cmd/link/internal/sym"
+ )
+ 
+ type IMAGE_IMPORT_DESCRIPTOR struct {
+@@ -747,6 +748,7 @@ func (f *peFile) addTLS(ctxt *Link) {
+ 
+ 	if ctxt.LinkMode == LinkInternal {
+ 		start := uint64(PEBASE) + uint64(sect.virtualAddress)
++		panic("a")
+ 		index := uint64(ctxt.loader.SymValue(ctxt.loader.Lookup("_tls_index", 0)))
+ 		if pe64 {
+ 			dir := IMAGE_TLS_DIRECTORY64{
+@@ -1616,7 +1618,7 @@ func addimports(ctxt *Link, datsect *peSection) {
+ 		out.Write32(uint32(uint64(datsect.virtualAddress) + ftbase + d.thunkoff))
+ 	}
+ 
+-	out.Write32(0) //end
++	out.Write32(0) // end
+ 	out.Write32(0)
+ 	out.Write32(0)
+ 	out.Write32(0)
+@@ -2046,7 +2048,7 @@ func peCreateExportFile(ctxt *Link, libName string) (fname string) {
+ 	sort.Strings(exports)
+ 	buf.WriteString(strings.Join(exports, "\n"))
+ 
+-	err := os.WriteFile(fname, buf.Bytes(), 0666)
++	err := os.WriteFile(fname, buf.Bytes(), 0o666)
+ 	if err != nil {
+ 		Errorf("WriteFile %s failed: %v", fname, err)
+ 	}
+diff --git a/src/cmd/link/internal/ld/sym.go b/src/cmd/link/internal/ld/sym.go
+index 6ae110602e..519b1886d4 100644
+--- a/src/cmd/link/internal/ld/sym.go
++++ b/src/cmd/link/internal/ld/sym.go
+@@ -32,13 +32,14 @@
+ package ld
+ 
+ import (
++	"internal/buildcfg"
++	"log"
++	"runtime"
++
+ 	"cmd/internal/objabi"
+ 	"cmd/internal/sys"
+ 	"cmd/link/internal/loader"
+ 	"cmd/link/internal/sym"
+-	"internal/buildcfg"
+-	"log"
+-	"runtime"
+ )
+ 
+ func linknew(arch *sys.Arch) *Link {
+@@ -75,10 +76,11 @@ func (ctxt *Link) computeTLSOffset() {
+ 	default:
+ 		log.Fatalf("unknown thread-local storage offset for %v", ctxt.HeadType)
+ 
+-	case objabi.Hplan9, objabi.Hwindows, objabi.Hjs, objabi.Hwasip1, objabi.Haix:
++	case objabi.Hplan9, objabi.Hjs, objabi.Hwasip1, objabi.Haix:
+ 		break
+ 
+ 	case objabi.Hlinux,
++		objabi.Hwindows,
+ 		objabi.Hfreebsd,
+ 		objabi.Hnetbsd,
+ 		objabi.Hopenbsd,
+@@ -113,5 +115,4 @@ func (ctxt *Link) computeTLSOffset() {
+ 			ctxt.Tlsoffset = 0 // dummy value, not needed
+ 		}
+ 	}
+-
+ }
+diff --git a/src/cmd/link/internal/ld/target.go b/src/cmd/link/internal/ld/target.go
+index d0ce99f3e9..7cfc5b4744 100644
+--- a/src/cmd/link/internal/ld/target.go
++++ b/src/cmd/link/internal/ld/target.go
+@@ -5,9 +5,10 @@
+ package ld
+ 
+ import (
++	"encoding/binary"
++
+ 	"cmd/internal/objabi"
+ 	"cmd/internal/sys"
+-	"encoding/binary"
+ )
+ 
+ // Target holds the configuration we're building for.
+@@ -138,7 +139,7 @@ func (t *Target) IsWasm() bool {
+ 
+ func (t *Target) IsLinux() bool {
+ 	t.mustSetHeadType()
+-	return t.HeadType == objabi.Hlinux
++	return false
+ }
+ 
+ func (t *Target) IsDarwin() bool {
+@@ -148,7 +149,7 @@ func (t *Target) IsDarwin() bool {
+ 
+ func (t *Target) IsWindows() bool {
+ 	t.mustSetHeadType()
+-	return t.HeadType == objabi.Hwindows
++	return true
+ }
+ 
+ func (t *Target) IsPlan9() bool {
+diff --git a/src/runtime/go_tls.h b/src/runtime/go_tls.h
+index 399e19e8d1..cba213fb55 100644
+--- a/src/runtime/go_tls.h
++++ b/src/runtime/go_tls.h
+@@ -17,19 +17,8 @@
+ #endif
+ 
+ #ifdef GOARCH_amd64
+-#ifdef GOOS_windows
+-// get_tls loads the address of the current thread's g slot into r.
+-// It clobbers R11; r must differ from R11.
+-#define get_tls(r) \
+-	MOVL	_tls_index(SB), r /* 32-bit TLS index, zero-extended to 64 bits. */ \
+-	MOVQ	TEB_ThreadLocalStoragePointer(GS), R11 /* R11 is volatile in the host ABI. */ \
+-	MOVQ	(R11)(r*8), r \
+-	MOVQ	runtime·tls_g(SB), R11 \
+-	LEAQ	(r)(R11*1), r
+-#else
+-#define	get_tls(r)	MOVQ TLS, r
+-#endif
+-#define	g(r)	0(r)(TLS*1)
++#define get_tls(r) MOVQ TLS, r
++#define g(r) 0(r)(TLS * 1)
+ #endif
+ 
+ #ifdef GOARCH_386
+@@ -37,15 +26,11 @@
+ // get_tls2 lets callers preserve AX or load the TLS address into AX.
+ // r and scratch must differ; scratch is clobbered.
+ #define get_tls2(r, scratch) \
+-	MOVL	_tls_index(SB), r \
+-	MOVL	TEB_ThreadLocalStoragePointer(FS), scratch \
+-	MOVL	(scratch)(r*4), r \
+-	MOVL	runtime·tls_g(SB), scratch \
+-	LEAL	(r)(scratch*1), r
++	MOVL _tls_index(SB), r MOVL TEB_ThreadLocalStoragePointer(FS), scratch MOVL(scratch)(r * 4), r MOVL runtime·tls_g(SB), scratch LEAL(r)(scratch * 1), r
+ #define get_tls(r) get_tls2(r, AX)
+ #else
+-#define	get_tls(r)	MOVL TLS, r
+-#define	get_tls2(r, scratch)	MOVL TLS, r
++#define get_tls(r) MOVL TLS, r
++#define get_tls2(r, scratch) MOVL TLS, r
+ #endif
+-#define	g(r)	0(r)(TLS*1)
++#define g(r) 0(r)(TLS * 1)
+ #endif

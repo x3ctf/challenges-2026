@@ -1,0 +1,46 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: heapsorry
+spec:
+  categories:
+    - pwn
+    - testing
+  difficulty: medium
+  author: "Epsilon"
+  flag: "x3ctf{leaklesshereleaklesstherebutofcourseweknowthereisonlyO(1)waystoexploit}"
+  flagFormat: "x3ctf{...}"
+  description: |
+    someone said "make a ctf for zero days so that people can't slop it sonnnnnn".
+    <br><hr>
+    NOTE: This challenge is inspired from one of the CTFs of 202*. Find that ctf, and you get the flag...
+  allowOutboundTraffic: false
+  containers:
+    - hostname: challenge # DNS name that other containers in the same challenge can reach
+      image: registry.k8s.swiss.dev/x3ctf-contrib/pwn.medium.5.ad2c52e2/challenge:latest # replace with $REGISTRY/$repo/challenge:latest or whatever your container is
+      # generate dynamic flag with random suffix
+      dynamicFlag:
+        env:
+          name: FLAG
+      resourceLimits: # make sure your application doesn't use more than those limits, otherwise increase them
+        cpu: "0.2"
+        memory: "200Mi"
+      ports:
+        - port: 1337
+          protocol: tcp # Must be either tcp/udp
+          appProtocol: tcp # Signal to the frontend how to connect. For web services, use http. If unsure, use tcp.
+          # Port type can be one of:
+          # - publicHttpRoute: Expose this service via HTTPS with automatic HTTP to HTTPS redirection
+          # - publicTlsRoute: Expose this service via a TLS-wrapped access
+          # - publicPort: Expose this service on a random high port
+          # - internalPort: Only expose this port for other containers, not to the public
+          type: publicTlsRoute
+    - hostname: db
+      image: postgres:latest
+      environment:
+        POSTGRES_USER: app-user
+        POSTGRES_PASSWORD: 53433df9bd806efed8df22d1
+        POSTGRES_DB: app
+  attachments:
+    - fileName: heapsorry.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/pwn.medium.5.ad2c52e2/handout:latest

@@ -1,0 +1,39 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: token
+spec:
+  categories:
+    - crypto
+    - web
+  difficulty: easy
+  author: "rdx4.2"
+  flag: "x3c{why_do_people_still_do_this_in_the_big_26}"
+  flagFormat: "x3c{...}"
+  description: |
+    i was working on a notes app and gave it to my friend, and he immediately found serious issues with it...
+    i think i found a silver bullet to fix everything though
+  allowOutboundTraffic: false
+  containers:
+    - hostname: challenge # DNS name that other containers in the same challenge can reach
+      image: registry.k8s.swiss.dev/x3ctf-contrib/crypto.easy.19.c68700a5/challenge:latest # replace with $REGISTRY/$repo/challenge:latest or whatever your container is
+      # generate dynamic flag with random suffix
+      dynamicFlag:
+        env:
+          name: FLAG
+      resourceLimits:  # make sure your application doesn't use more than those limits, otherwise increase them
+        cpu: "0.2"
+        memory: "200Mi"
+      ports:
+        - port: 8000
+          protocol: tcp # Must be either tcp/udp
+          appProtocol: http # Signal to the frontend how to connect. For web services, use http. If unsure, use tcp.
+          # Port type can be one of:
+          # - publicHttpRoute: Expose this service via HTTPS with automatic HTTP to HTTPS redirection
+          # - publicTlsRoute: Expose this service via a TLS-wrapped access
+          # - publicPort: Expose this service on a random high port
+          # - internalPort: Only expose this port for other containers, not to the public
+          type: publicHttpRoute
+  attachments:
+    - fileName: token.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/crypto.easy.19.c68700a5/handout:latest

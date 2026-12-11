@@ -1,0 +1,44 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: tier-list
+spec:
+  displayName: "Tier List"
+  categories:
+    - web
+  difficulty: easy
+  author: Jorian
+  flag: "x3c{my_L1V3_Pr34Ct10N_T0_Th1S_:O}"
+  flagFormat: "x3c{...}"
+  description: |
+    Create your own Tier List about anything!
+  allowOutboundTraffic: true
+  containers:
+    - hostname: web
+      image: registry.k8s.swiss.dev/x3ctf-contrib/web.easy.15.0e920a54/web:latest
+      resourceLimits:
+        cpu: "0.2"
+        memory: "128Mi"
+      ports:
+        - port: 80
+          protocol: tcp
+          appProtocol: http
+          type: publicHttpRoute
+    - hostname: bot
+      image: registry.k8s.swiss.dev/x3ctf-contrib/web.easy.15.0e920a54/bot:latest
+      environment:
+        WEB_URL: http://web
+      dynamicFlag:
+        env:
+          name: FLAG
+      resourceLimits:
+        cpu: "1"
+        memory: "1Gi"
+      ports:
+        - port: 55555
+          protocol: tcp
+          appProtocol: tcp
+          type: publicTlsRoute
+  attachments:
+    - fileName: tier-list.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/web.easy.15.0e920a54/handout:latest

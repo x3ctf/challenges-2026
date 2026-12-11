@@ -1,0 +1,37 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: avrtf
+spec:
+  categories:
+  - rev
+  - hardware
+  difficulty: hard
+  author: fabi07
+  flag: x3ctf{roses_are_red_violets_are_blue_the_flag_is_not_42}
+  flagFormat: x3ctf{...}
+  description: 'Seems someones first electronics project snuck itself into the browser...
+
+    '
+  allowOutboundTraffic: false
+  containers:
+  - hostname: challenge
+    image: registry.k8s.swiss.dev/x3ctf-contrib/rev.hard.11.a07ada24/challenge:latest
+    environment: {}
+    dynamicFlag:
+      env:
+        name: FLAG
+    resourceLimits:
+      cpu: '0.2'
+      memory: 200Mi
+    ports:
+    - port: 80
+      protocol: tcp
+      appProtocol: http
+      type: publicHttpRoute
+    resourceRequests: {}
+    additionalCapabilities: []
+  attachments: []
+  displayName: avrtf
+  tags: []
+

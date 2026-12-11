@@ -1,0 +1,24 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: lost
+spec:
+  categories:
+  - rev
+  - misc
+  difficulty: easy
+  author: tritoke
+  flag: x3c{if_you_can_solve_this_then_you_too_might_be_ready_for_chinese_misc_challenges_good_luck_soldier
+    o7}
+  flagFormat: x3c{...}
+  description: 'Someone stole my flag a put it in a zip?? but they lost the key!!
+    Please help me get it back 🥺
+
+    '
+  allowOutboundTraffic: false
+  attachments:
+  - fileName: lost.tar.gz
+    downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/rev.easy.31.a4ba481f/handout:latest
+  containers: []
+  displayName: lost
+  tags: []

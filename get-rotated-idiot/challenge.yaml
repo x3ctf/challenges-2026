@@ -1,0 +1,34 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: get-rotated-idiot
+spec:
+  categories:
+  - misc
+  - testing
+  difficulty: hard
+  author: tritoke
+  flag: x3c{x y' z' y2 y' y' x' z z' z' y2 y2 z' x' x2 x y z2 x2 x2}
+  flagFormat: x3c{...}
+  description: 'This challenge is a fan-made sequel to Vincent''s Rubik''s Cube challenge.
+
+
+    The attachment has bluetooth traffic from a QiYi XMD Tornado V4-i, a fancier Rubik''s
+    Cube which has a gyroscope inside.
+
+
+    The flag is the sequence of rotations which were applied to the cube in standard
+    cube notation, i.e. x/y/z, x2/y2/z2, x''/y''/z'' the cube starts from the scrambling
+    orientation and ends with green front orange top after 20 rotations.
+
+    Once you have the sequence of rotations wrap the that in x3c{}, e.g. if the sequence
+    was x2 y'' z the flag would be `x3c{x2 y'' z}`.
+
+    '
+  allowOutboundTraffic: false
+  containers: []
+  attachments:
+    - fileName: get-rotated-idiot.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/misc.hard.3.5081ff0d/handout:latest
+  displayName: 🔄
+  tags: []

@@ -1,0 +1,19 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: yay-stego
+spec:
+  categories:
+    - misc
+    - stego
+  difficulty: easy
+  author: "tritoke"
+  flag: "x3c{norelect_did_it_first_but_i_also_had_the_idea_so_mum_said_its_my_turn_to_do_funny_png_stego}"
+  flagFormat: "x3c{...}"
+  description: |
+    Guys did you know stego can actually be fun?!!
+  allowOutboundTraffic: false
+  containers:
+  attachments:
+    - fileName: yay-stego.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/misc.easy.30.da6df0e8/handout:latest

@@ -1,0 +1,38 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: lisp
+spec:
+  categories:
+    - web
+  difficulty: easy
+  author: "aelmo"
+  flag: "x3c{c0ngr4tzzz_y0u_h4ck3d_4_l1sp!_0n_7he_jVm_0fc!_18xuz1fezu73d}"
+  hideUntil: 2026-12-06T01:30:00+01:00
+  flagFormat: "x3c{...}"
+  description: |
+    (= (love? lisp) true) ;; especially ones that run on the jvm
+  allowOutboundTraffic: false
+  containers:
+    - hostname: challenge # DNS name that other containers in the same challenge can reach
+      image: registry.k8s.swiss.dev/x3ctf-contrib/web.easy.32.a0f59ca3/challenge:latest
+      # generate dynamic flag with random suffix
+      dynamicFlag:
+        env:
+          name: FLAG
+      resourceLimits: # make sure your application doesn't use more than those limits, otherwise increase them
+        cpu: "0.5"
+        memory: "512Mi"
+      ports:
+        - port: 5000
+          protocol: tcp # Must be either tcp/udp
+          appProtocol: http # Signal to the frontend how to connect. For web services, use http. If unsure, use tcp.
+          # Port type can be one of:
+          # - publicHttpRoute: Expose this service via HTTPS with automatic HTTP to HTTPS redirection
+          # - publicTlsRoute: Expose this service via a TLS-wrapped access
+          # - publicPort: Expose this service on a random high port
+          # - internalPort: Only expose this port for other containers, not to the public
+          type: publicHttpRoute
+  attachments:
+    - fileName: lisp.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/web.easy.32.a0f59ca3/handout:latest

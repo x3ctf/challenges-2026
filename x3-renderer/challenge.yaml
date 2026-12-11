@@ -1,0 +1,52 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: x3-renderer
+spec:
+  displayName: x3 Renderer
+  categories:
+  - web
+  tags:
+  - xss
+  - bot
+  difficulty: medium
+  author: Macabely
+  flag: x3c{s1xty_ch4r4ct3rs_0f_pur3_p41n}
+  flagFormat: x3c{...}
+  description: Markdown in, HTML out. Simple.
+  allowOutboundTraffic: true
+  containers:
+  - hostname: challenge
+    image: registry.k8s.swiss.dev/x3ctf-contrib/web.medium.28.7e23b37a/challenge:latest
+    resourceLimits:
+      cpu: '0.2'
+      memory: 128Mi
+    ports:
+    - name: renderer
+      port: 80
+      protocol: tcp
+      appProtocol: http
+      type: publicHttpRoute
+    resourceRequests: {}
+    additionalCapabilities: []
+    environment: {}
+  - hostname: bot
+    image: registry.k8s.swiss.dev/x3ctf-contrib/web.medium.28.7e23b37a/bot:latest
+    dynamicFlag:
+      env:
+        name: FLAG
+    resourceLimits:
+      cpu: '1'
+      memory: 1Gi
+    ports:
+    - name: bot
+      port: 3000
+      protocol: tcp
+      appProtocol: http
+      type: publicHttpRoute
+    resourceRequests: {}
+    additionalCapabilities: []
+    environment: {}
+  attachments:
+  - fileName: x3-renderer.tar.gz
+    downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/web.medium.28.7e23b37a/handout:latest

@@ -1,0 +1,2728 @@
+From ea527036f33b2727e645fe1a56c4cf731c51e8ad Mon Sep 17 00:00:00 2001
+From: fabian0702 <48295869+fabian0702@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 20:33:45 +0100
+Subject: [PATCH] Add headless simulation, ssd1306 display, i2c bus and spi bus
+
+---
+ ts/ChipElm.ts            |  15 +-
+ ts/CirSim.ts             |  24 +-
+ ts/CircuitLoader.ts      |  28 +--
+ ts/CircuitMatrix.ts      |  49 +++++
+ ts/JSInterface.ts        |  10 +-
+ ts/Menus.ts              |   2 +-
+ ts/SimulationManager.ts  | 117 +++++++---
+ ts/UIManager.ts          | 211 +++++++++---------
+ ts/avr/AVRRunner.ts      | 172 +++++++++++++++
+ ts/avr/CPUPerformance.ts |  35 +++
+ ts/avr/SSD1306Canvas.ts  | 199 +++++++++++++++++
+ ts/avr/compile.ts        |  24 ++
+ ts/avr/demo.css          |  52 +++++
+ ts/avr/demo.ts           | 118 ++++++++++
+ ts/avr/i2c-bus.ts        |  63 ++++++
+ ts/avr/intelhex.ts       |  21 ++
+ ts/avr/spi-bus.ts        |  85 ++++++++
+ ts/avr/ssd1306.ts        | 461 +++++++++++++++++++++++++++++++++++++++
+ ts/circuitjs.html        |  15 --
+ ts/index.html            |  19 ++
+ ts/main.ts               |   4 +-
+ ts/package-lock.json     |  11 +
+ ts/package.json          |   1 +
+ ts/style.css             |   2 +-
+ ts/tsconfig.json         |   2 +-
+ ts/tsconfig.node.json    |   2 +-
+ ts/vite.config.ts        |  85 +-------
+ 27 files changed, 1565 insertions(+), 262 deletions(-)
+ create mode 100644 ts/avr/AVRRunner.ts
+ create mode 100644 ts/avr/CPUPerformance.ts
+ create mode 100644 ts/avr/SSD1306Canvas.ts
+ create mode 100644 ts/avr/compile.ts
+ create mode 100644 ts/avr/demo.css
+ create mode 100644 ts/avr/demo.ts
+ create mode 100644 ts/avr/i2c-bus.ts
+ create mode 100644 ts/avr/intelhex.ts
+ create mode 100644 ts/avr/spi-bus.ts
+ create mode 100644 ts/avr/ssd1306.ts
+ delete mode 100644 ts/circuitjs.html
+ create mode 100644 ts/index.html
+
+diff --git a/ts/ChipElm.ts b/ts/ChipElm.ts
+index 6540ba7b..3fed1d54 100644
+--- a/ts/ChipElm.ts
++++ b/ts/ChipElm.ts
+@@ -443,6 +443,7 @@ export abstract class ChipElm extends CircuitElm {
+             const p = this.pins[i];
+             if (p.output && j-- === 0) {
+                 p.voltSource = vs;
++                (this.vsPins ??= new WeakMap()).set(vs, p);
+                 vs.setNodes(CircuitNode.ground, this.nodes[i]);
+                 return;
+             }
+@@ -468,7 +469,8 @@ export abstract class ChipElm extends CircuitElm {
+     execute(): void {}
+ 
+     startIteration(): void {
+-        for (let i = 0; i !== this.getPostCount(); i++) {
++        const n = this.getPostCount();
++        for (let i = 0; i !== n; i++) {
+             const p = this.pins[i];
+             if (!p.output)
+                 p.value = this.nodes[i].v > this.getThreshold();
+@@ -488,7 +490,8 @@ export abstract class ChipElm extends CircuitElm {
+     }
+ 
+     doStep(): void {
+-        for (let i = 0; i !== this.getPostCount(); i++) {
++        const n = this.getPostCount();
++        for (let i = 0; i !== n; i++) {
+             const p = this.pins[i];
+             if (p.output)
+                 CircuitElm.sim.updateVoltageSource(CircuitNode.ground, this.nodes[i], p.voltSource!,
+@@ -578,7 +581,15 @@ export abstract class ChipElm extends CircuitElm {
+         }
+     }
+ 
++    // output pin for each voltage source, filled in by setVoltageSource()
++    private vsPins: WeakMap<VoltageSource, any> | null = null;
++
+     setCurrent(vs: VoltageSource, c: number): void {
++        const p = this.vsPins?.get(vs);
++        if (p !== undefined && p.voltSource === vs) {
++            p.current = c;
++            return;
++        }
+         for (let i = 0; i !== this.getPostCount(); i++)
+             if (this.pins[i].output && this.pins[i].voltSource === vs)
+                 this.pins[i].current = c;
+diff --git a/ts/CirSim.ts b/ts/CirSim.ts
+index a2dd459a..53a0e423 100644
+--- a/ts/CirSim.ts
++++ b/ts/CirSim.ts
+@@ -39,6 +39,7 @@ import { ScopeManager } from "./ScopeManager";
+ import { ExportAsLocalFileDialog } from "./ExportAsLocalFileDialog";
+ import { HookRegistry } from "./HookRegistry";
+ import { UndoManager } from "./UndoManager";
++import circuit from './circuit.txt?raw'
+ 
+ // GWT Timer equivalent — drives the simulation/render loop via setInterval
+ class CirSimTimer {
+@@ -279,13 +280,13 @@ export class CirSim {
+         }
+ 
+         const { CircuitLoader } = await import('./CircuitLoader');
+-        this.loader = new CircuitLoader(this, this.sim, this.scopeManager, this.menus);
++        this.loader = new CircuitLoader(this, this.sim, this.scopeManager);
+         (window as any).TestManager?.init(this);
+ 
+-        if ((window as any).TestManager?.loadingTestCircuit) {
++        /*if ((window as any).TestManager?.loadingTestCircuit) {
+             this.startCircuitText = this.startCircuit = null;
+         } else if (this.startCircuitText != null) {
+-            this.menus.getSetupList(false);
++            // this.menus.getSetupList(false);
+             this.loader.readCircuit(this.startCircuitText);
+             const electronFileName = CirSim.getElectronStartCircuitFileName();
+             if (electronFileName != null)
+@@ -294,18 +295,21 @@ export class CirSim {
+         } else {
+             if (this.stopMessage == null && this.startCircuitLink != null) {
+                 this.loader.readCircuit("");
+-                this.menus.getSetupList(false);
++                // this.menus.getSetupList(false);
+                 (window as any).ImportFromDropboxDialog?.setSim(this);
+                 (window as any).ImportFromDropboxDialog?.doImportDropboxLink(this.startCircuitLink, false);
+             } else {
+                 this.loader.readCircuit("");
+                 if (this.stopMessage == null && this.startCircuit != null) {
+                     this.menus.getSetupList(false);
++                    this.loader
+                     this.menus.readSetupFile(this.startCircuit, this.startLabel);
+                 } else
+                     this.menus.getSetupList(true);
+             }
+-        }
++        }*/
++
++        this.loader.readCircuit(circuit);
+ 
+         if (mouseModeReq != null)
+             this.commands?.menuPerformed("main", mouseModeReq);
+@@ -369,10 +373,11 @@ export class CirSim {
+ 
+     getIterCount(): number {
+         // IES - remove interaction
+-        if (this.ui.speedBar.getValue() == 0)
+-            return 0;
+ 
+-        return .1 * Math.exp((this.ui.speedBar.getValue() - 61) / 24.);
++        // No step-rate cap: runCircuit() runs each frame until its time budget
++        // (1000/minFrameRate ms). The old value capped the sim at 160*416 = 66,560
++        // steps/s, i.e. 0.33x real time at a 5 us time step, however fast the CPU.
++        return 1e9;
+     }
+ 
+     getHint(): string | null {
+@@ -460,7 +465,7 @@ export class CirSim {
+             subcircuitsOnly = true;
+         const flags = subcircuitsOnly ? (RC_SUBCIRCUITS | RC_RETAIN) : 0;
+         if (!subcircuitsOnly)
+-            this.resetEditingContext();
++            //this.resetEditingContext();
+         if (circuitText != null) {
+             this.loader.readCircuit(circuitText, flags);
+             ExportAsLocalFileDialog.setLastFileName(null);
+@@ -551,6 +556,7 @@ export class CirSim {
+     }
+ 
+     resetEditingContext(): void {
++        return;
+         this.contextStack = [];
+         this.ui.updateContextButtons();
+     }
+diff --git a/ts/CircuitLoader.ts b/ts/CircuitLoader.ts
+index 485bf543..c62960e4 100644
+--- a/ts/CircuitLoader.ts
++++ b/ts/CircuitLoader.ts
+@@ -53,11 +53,11 @@ export class CircuitLoader {
+     static readonly RC_KEEP_TITLE   = 8;
+ 
+     constructor(app: CirSim, sim: SimulationManager,
+-                scopes: ScopeManager, menus: Menus) {
++                scopes: ScopeManager) {
+         this.app   = app;
+         this.sim   = sim;
+         this.scopes = scopes;
+-        this.menus = menus;
++        // this.menus = menus;
+     }
+ 
+     clearCircuit(): void {
+@@ -72,11 +72,11 @@ export class CircuitLoader {
+         this.app.hintType = -1;
+         this.sim.maxTimeStep = 5e-6;
+         this.sim.minTimeStep = 50e-12;
+-        this.menus.dotsCheckItem.setState(false);
+-        this.menus.smallGridCheckItem.setState(false);
+-        this.menus.powerCheckItem.setState(false);
+-        this.menus.voltsCheckItem.setState(true);
+-        this.menus.showValuesCheckItem.setState(true);
++        // this.menus.dotsCheckItem.setState(false);
++        // this.menus.smallGridCheckItem.setState(false);
++        // this.menus.powerCheckItem.setState(false);
++        // this.menus.voltsCheckItem.setState(true);
++        // this.menus.showValuesCheckItem.setState(true);
+         this.app.autoDCOnReset = false;
+         this.app.setGrid();
+         this.app.ui.speedBar.setValue(117);
+@@ -275,8 +275,8 @@ export class CircuitLoader {
+     private readOptions(st: StringTokenizer, importFlags: number): void {
+         const flags = parseIntStrict(st.nextToken());
+         if ((importFlags & CircuitLoader.RC_RETAIN) != 0) {
+-            if ((flags & 2) != 0)
+-                this.menus.smallGridCheckItem.setState(true);
++            //if ((flags & 2) != 0)
++            //    this.menus.smallGridCheckItem.setState(true);
+             return;
+         }
+ 
+@@ -295,11 +295,11 @@ export class CircuitLoader {
+     }
+ 
+     readCircuitFlags(flags: number): void {
+-        this.menus.dotsCheckItem.setState((flags & 1) != 0);
+-        this.menus.smallGridCheckItem.setState((flags & 2) != 0);
+-        this.menus.voltsCheckItem.setState((flags & 4) == 0);
+-        this.menus.powerCheckItem.setState((flags & 8) == 8);
+-        this.menus.showValuesCheckItem.setState((flags & 16) == 0);
++        // this.menus.dotsCheckItem.setState((flags & 1) != 0);
++        // this.menus.smallGridCheckItem.setState((flags & 2) != 0);
++        // this.menus.voltsCheckItem.setState((flags & 4) == 0);
++        // this.menus.powerCheckItem.setState((flags & 8) == 8);
++        // this.menus.showValuesCheckItem.setState((flags & 16) == 0);
+         this.sim.adjustTimeStep = (flags & 64) != 0;
+         this.app.autoDCOnReset = (flags & 128) != 0;
+     }
+diff --git a/ts/CircuitMatrix.ts b/ts/CircuitMatrix.ts
+index f9ff5b88..576c7c48 100644
+--- a/ts/CircuitMatrix.ts
++++ b/ts/CircuitMatrix.ts
+@@ -20,6 +20,7 @@
+ import { CircuitNode } from "./CircuitNode";
+ import { VoltageSource } from "./VoltageSource";
+ import { SparseLU } from "./matrix/SparseLU";
++import { SimulationManager } from "./SimulationManager";
+ 
+ export class CircuitMatrix {
+     matrix: number[][] = [];
+@@ -33,6 +34,7 @@ export class CircuitMatrix {
+     nodeVoltages: number[] = [];
+     lastNodeVoltages: number[] | null = null;
+     sparseLU: SparseLU | null = null;
++    useSparse: boolean = false;   // set by SimulationManager.stampCircuit()
+     nodeList: CircuitNode[] = [];
+     voltageSourceList: VoltageSource[] = [];
+ 
+@@ -43,7 +45,16 @@ export class CircuitMatrix {
+     stampedSorted: boolean = true;
+     private stampedFlags: Uint8Array = new Uint8Array(0);
+ 
++    // values of the stamped entries when the matrix was last factored (by factor()),
++    // so an identical matrix can reuse that factorization
++    private factoredValues: Float64Array | null = null;
++    // dense LU factors; the dense solver works in place, so it factors this copy
++    // and leaves matrix alone
++    luDense: number[][] | null = null;
++
+     clear(): void {
++        this.factoredValues = null;
++        this.luDense = null;
+         const sz = this.size;
+         this.matrix = Array.from({length: sz}, () => new Array(sz).fill(0));
+         this.origMatrix = Array.from({length: sz}, () => new Array(sz).fill(0));
+@@ -52,6 +63,44 @@ export class CircuitMatrix {
+         this.stampedSorted = true;
+     }
+ 
++    /** Whether matrix holds exactly the values it had at the last factor(). */
++    factorMatches(): boolean {
++        const fv = this.factoredValues, st = this.stamped;
++        if (fv === null || fv.length !== st.length) return false;
++        const sz = this.size, m = this.matrix;
++        for (let k = 0; k !== st.length; k++) {
++            const r = st[k] % sz;
++            if (m[r][(st[k] - r) / sz] !== fv[k]) return false;
++        }
++        return true;
++    }
++
++    /** LU-factor matrix (left unchanged), remembering its values for factorMatches(). */
++    factor(sparse: boolean): boolean {
++        const st = this.stamped, sz = this.size, m = this.matrix;
++        if (this.factoredValues === null || this.factoredValues.length !== st.length)
++            this.factoredValues = new Float64Array(st.length);
++        const fv = this.factoredValues;
++        let ok: boolean;
++        if (sparse) {
++            ok = SimulationManager.lu_factor(m, sz, this.permute, this);
++        } else {
++            if (this.luDense === null) this.luDense = Array.from({length: sz}, () => new Array(sz).fill(0));
++            for (let i = 0; i !== sz; i++) {
++                const src = m[i], dst = this.luDense[i];
++                for (let j = 0; j !== sz; j++) dst[j] = src[j];
++            }
++            ok = SimulationManager.lu_factor_dense(this.luDense, sz, this.permute);
++        }
++        // stamped may have been sorted by the sparse lu_factor, so record afterwards
++        for (let k = 0; k !== st.length; k++) {
++            const r = st[k] % sz;
++            fv[k] = m[r][(st[k] - r) / sz];
++        }
++        if (!ok) this.factoredValues = null;
++        return ok;
++    }
++
+     stamp(row: number, col: number, x: number): void {
+         this.matrix[row][col] += x;
+         const k = col * this.size + row;
+diff --git a/ts/JSInterface.ts b/ts/JSInterface.ts
+index 36d526c2..e86a031f 100644
+--- a/ts/JSInterface.ts
++++ b/ts/JSInterface.ts
+@@ -26,13 +26,9 @@ export class JSInterface {
+     }
+ 
+     setExtVoltage(name: string, v: number): void {
+-        for (let i = 0; i !== this.app.elmList.length; i++) {
+-            const ce = this.app.getElm(i);
+-            if (ce.isExtVoltageElm()) {
+-                if (ce.getName() === name)
+-                    ce.setVoltage(v);
+-            }
+-        }
++        const elms = this.app.sim.getExtVoltageElms(name);
++        if (elms)
++            for (const ce of elms) ce.setVoltage(v);
+     }
+ 
+     getJSElements(): object[] {
+diff --git a/ts/Menus.ts b/ts/Menus.ts
+index b3b5fe85..50db0566 100644
+--- a/ts/Menus.ts
++++ b/ts/Menus.ts
+@@ -772,7 +772,7 @@ export class Menus {
+ 
+     readSetupFile(str: string, title: string | null): void {
+         console.log(str);
+-        (this.app as any).resetEditingContext?.();
++        //(this.app as any).resetEditingContext?.();
+         // don't avoid caching here, it's unnecessary and makes offline PWA's not work
+         const url = moduleBaseURL + 'circuits/' + str;
+         (this.app as any).loader?.loadFileFromURL(url);
+diff --git a/ts/SimulationManager.ts b/ts/SimulationManager.ts
+index d678db33..75b8cbc0 100644
+--- a/ts/SimulationManager.ts
++++ b/ts/SimulationManager.ts
+@@ -77,6 +77,19 @@ export class SimulationManager {
+     // mapping from elements to connected routed wires
+     routedWireMap: Map<any, RoutedWireConnection[]> = new Map();
+     elmArr: any[] = [];  // CircuitElm[]
++    startIterationArr: any[] = [];
++    doStepArr: any[] = [];
++    stepFinishedArr: any[] = [];
++
++    // the elements whose method `name` is not CircuitElm's empty default
++    static elmsOverriding(elms: any[], name: string): any[] {
++	if (elms.length === 0) return [];
++	let root = Object.getPrototypeOf(elms[0]);
++	while (Object.getPrototypeOf(root) !== Object.prototype && Object.getPrototypeOf(root) !== null)
++	    root = Object.getPrototypeOf(root);
++	const base = root[name];
++	return elms.filter(e => e[name] !== base);
++    }
+     t: number = 0;
+ 
+     // Solver type: 0=Auto, 1=Dense, 2=Sparse
+@@ -84,6 +97,7 @@ export class SimulationManager {
+     static readonly SOLVER_DENSE  = 1;
+     static readonly SOLVER_SPARSE = 2;
+     static readonly SPARSE_THRESHOLD = 150;
++    static readonly SPARSE_MIN_SIZE = 16;   // smaller matrices always use the dense solver
+     solverType: number = SimulationManager.SOLVER_AUTO;
+     usingSparse: boolean = false;
+ 
+@@ -915,6 +929,7 @@ export class SimulationManager {
+     analyzeCircuit(): void {
+ 	this.app.setStopElm(null, null);
+ 	this.elmList = this.app.elmList;
++	this.invalidateNameCaches();
+ 	if (this.elmList.length === 0) {
+ 	    this.app.postDrawList = [];
+ 	    this.app.badConnectionList = [];
+@@ -1112,6 +1127,13 @@ export class SimulationManager {
+ 	    this.usingSparse = false;
+ 	else // SOLVER_AUTO
+ 	    this.usingSparse = (maxMatrixSize >= SimulationManager.SPARSE_THRESHOLD);
++	// ...but decide per matrix: a circuit often splits into one big matrix and many
++	// tiny ones (e.g. one per analog switch), and the sparse solver's overhead makes
++	// it much slower than dense for those
++	for (let mi = 0; mi !== this.matrices.length; mi++) {
++	    const m = this.matrices[mi];
++	    m.useSparse = this.usingSparse && m.size >= SimulationManager.SPARSE_MIN_SIZE;
++	}
+ 	// if a matrix is linear, we can do the lu_factor here instead of
+ 	// needing to do it every frame
+ 	for (let mi = 0; mi !== this.matrices.length; mi++) {
+@@ -1142,6 +1164,12 @@ export class SimulationManager {
+ 	}
+ 	this.app.scopeElmArr = scopeElmArr;
+ 
++	// per-phase lists holding only the elements that override that method, so
++	// the hot loops skip wires and other elements whose versions do nothing
++	this.startIterationArr = SimulationManager.elmsOverriding(this.elmArr, "startIteration");
++	this.doStepArr = SimulationManager.elmsOverriding(this.elmArr, "doStep");
++	this.stepFinishedArr = SimulationManager.elmsOverriding(this.elmArr, "stepFinished");
++
+ 	this.needsStamp = false;
+     }
+ 
+@@ -1432,8 +1460,8 @@ export class SimulationManager {
+ 	    // TODO: TestManager integration
+ 
+ 	    let i: number, j: number, subiter: number;
+-	    for (i = 0; i !== this.elmArr.length; i++)
+-		this.elmArr[i].startIteration();
++	    for (i = 0; i !== this.startIterationArr.length; i++)
++		this.startIterationArr[i].startIteration();
+ 	    this.app.ui.steps++;
+ 	    const subiterCount = (this.adjustTimeStep && this.timeStep / 2 > this.minTimeStep) ? 100 : 5000;
+ 	    for (subiter = 0; subiter !== subiterCount; subiter++) {
+@@ -1444,22 +1472,17 @@ export class SimulationManager {
+ 		    for (i = 0; i !== m.size; i++)
+ 			m.rightSide[i] = m.origRightSide[i];
+ 		    if (m.nonLinear) {
+-			if (this.usingSparse) {
+-			    // the sparse lu_factor leaves m.matrix alone, so only stamped entries can differ
+-			    const st = m.stamped;
+-			    for (let k = 0; k !== st.length; k++) {
+-				const r = st[k] % m.size, c = (st[k] - r) / m.size;
+-				m.matrix[r][c] = m.origMatrix[r][c];
+-			    }
+-			} else {
+-			    for (i = 0; i !== m.size; i++)
+-				for (j = 0; j !== m.size; j++)
+-				    m.matrix[i][j] = m.origMatrix[i][j];
++			// lu_factor never touches m.matrix for nonlinear matrices (the dense
++			// one factors a copy, see CircuitMatrix.factor), so only stamped entries can differ
++			const st = m.stamped;
++			for (let k = 0; k !== st.length; k++) {
++			    const r = st[k] % m.size, c = (st[k] - r) / m.size;
++			    m.matrix[r][c] = m.origMatrix[r][c];
+ 			}
+ 		    }
+ 		}
+-		for (i = 0; i !== this.elmArr.length; i++)
+-		    this.elmArr[i].doStep();
++		for (i = 0; i !== this.doStepArr.length; i++)
++		    this.doStepArr[i].doStep();
+ 		if (this.app.stopMessage != null)
+ 		    return;
+ 		const printit = debugprint;
+@@ -1488,15 +1511,23 @@ export class SimulationManager {
+ 			    SimulationManager.console(x);
+ 			}
+ 		    }
++		    let solveWith = m.matrix;
+ 		    if (m.nonLinear) {
+ 			if (this.converged && subiter > 0)
+ 			    continue;
+-			if (!SimulationManager.lu_factor(m.matrix, m.size, m.permute, m)) {
+-			    this.stop("Singular matrix!", null);
+-			    return;
++			// most time steps stamp exactly the same matrix as the last
++			// factorization (e.g. switches only change on clock edges), so
++			// reuse it instead of factoring again
++			if (!m.factorMatches()) {
++			    if (!m.factor(m.useSparse)) {
++				this.stop("Singular matrix!", null);
++				return;
++			    }
+ 			}
++			if (!m.useSparse)
++			    solveWith = m.luDense!;
+ 		    }
+-		    SimulationManager.lu_solve(m.matrix, m.size, m.permute, m.rightSide, m);
++		    SimulationManager.lu_solve(solveWith, m.size, m.permute, m.rightSide, m);
+ 		    this.applySolvedRightSide(m);
+ 		}
+ 		if (printit)
+@@ -1536,8 +1567,8 @@ export class SimulationManager {
+ 		this.timeStepAccum -= this.maxTimeStep;
+ 		this.timeStepCount++;
+ 	    }
+-	    for (i = 0; i !== this.elmArr.length; i++)
+-		this.elmArr[i].stepFinished();
++	    for (i = 0; i !== this.stepFinishedArr.length; i++)
++		this.stepFinishedArr[i].stepFinished();
+ 	    if (!delayWireProcessing)
+ 		this.calcWireCurrents();
+ 	    this.app.onTimeStep();
+@@ -1672,8 +1703,7 @@ export class SimulationManager {
+ 
+     // Dispatching lu_factor: uses sparse or dense solver based on solverType setting
+     static lu_factor(a: number[][], n: number, ipvt: number[], cm: CircuitMatrix): boolean {
+-	const sm = SimulationManager.theSim;
+-	if (sm !== null && sm.usingSparse) {
++	if (cm.useSparse) {
+ 	    if (!cm.stampedSorted) {
+ 		cm.stamped.sort((x, y) => x - y);
+ 		cm.stampedSorted = true;
+@@ -1771,8 +1801,7 @@ export class SimulationManager {
+ 
+     // Dispatching lu_solve: uses sparse or dense solver based on solverType setting
+     static lu_solve(a: number[][], n: number, ipvt: number[], b: number[], cm: CircuitMatrix): void {
+-	const sm = SimulationManager.theSim;
+-	if (sm !== null && sm.usingSparse && cm.sparseLU !== null) {
++	if (cm.useSparse && cm.sparseLU !== null) {
+ 	    cm.sparseLU.solve(b, b);
+ 	    return;
+ 	}
+@@ -1819,13 +1848,41 @@ export class SimulationManager {
+ 	}
+     }
+ 
++    // name -> element caches for the JS API (getNodeVoltage/setExtVoltage are
++    // called many times per time step); rebuilt lazily after each analyzeCircuit()
++    private labelCache: Map<string, any> | null = null;
++    private extVoltageCache: Map<string, any[]> | null = null;
++
++    invalidateNameCaches(): void {
++	this.labelCache = null;
++	this.extVoltageCache = null;
++    }
++
+     getLabeledNodeVoltage(name: string): number {
+-	for (let i = 0; i < this.elmList.length; i++) {
+-	    const ce = this.elmList[i];
+-	    if (ce.isLabeledNodeElm() && (ce as any).getName() === name)
+-		return ce.nodes[0].v;
++	if (this.labelCache == null) {
++	    this.labelCache = new Map();
++	    for (let i = 0; i < this.elmList.length; i++) {
++		const ce = this.elmList[i];
++		if (ce.isLabeledNodeElm() && !this.labelCache.has((ce as any).getName()))
++		    this.labelCache.set((ce as any).getName(), ce);
++	    }
++	}
++	const ce = this.labelCache.get(name);
++	return ce ? ce.nodes[0].v : 0;
++    }
++
++    getExtVoltageElms(name: string): any[] | undefined {
++	if (this.extVoltageCache == null) {
++	    this.extVoltageCache = new Map();
++	    const list = this.app.elmList;
++	    for (let i = 0; i < list.length; i++) {
++		const ce = list[i];
++		if (!ce.isExtVoltageElm()) continue;
++		const arr = this.extVoltageCache.get(ce.getName());
++		if (arr) arr.push(ce); else this.extVoltageCache.set(ce.getName(), [ce]);
++	    }
+ 	}
+-	return 0;
++	return this.extVoltageCache.get(name);
+     }
+ 
+     static pointKey(p: Point): string { return p.x + "," + p.y + "," + p.z; }
+diff --git a/ts/UIManager.ts b/ts/UIManager.ts
+index 17437f29..57fc4a8e 100644
+--- a/ts/UIManager.ts
++++ b/ts/UIManager.ts
+@@ -305,7 +305,7 @@ export class LoadFile {
+             return;
+         }
+         app.undoManager?.pushUndo();
+-        app.resetEditingContext();
++        //app.resetEditingContext();
+         app.loader.readCircuit(text);
+         app.setCircuitTitle(name);
+         ExportAsLocalFileDialog.setLastFileName(name);
+@@ -532,7 +532,7 @@ export class UIManager {
+ 
+         this.elmList = this.app.elmList;
+ 
+-        try {
++        /*try {
+             euroRes       = qp.getBooleanValue("euroResistors", false);
+             euroGates     = qp.getBooleanValue("IECGates", this.getOptionFromStorage("euroGates", Locale.weAreInGermany()));
+             usRes         = qp.getBooleanValue("usResistors", false);
+@@ -554,7 +554,7 @@ export class UIManager {
+             this.hideInfoBox = qp.getBooleanValue("hideInfoBox", false);
+         } catch (e) {
+             CirSim.console("Exception: " + e);
+-        }
++        }*/
+ 
+         let euroSetting = false;
+         if (euroRes)
+@@ -565,27 +565,27 @@ export class UIManager {
+             euroSetting = this.getOptionFromStorage("euroResistors", !Locale.weAreInUS(true));
+ 
+         // build main layout container
+-        this.layoutPanel = document.createElement('div');
++        /*this.layoutPanel = document.createElement('div');
+         this.layoutPanel.className = 'layoutPanel';
+-        this.layoutPanel.style.cssText = 'position:absolute;inset:0;overflow:hidden;';
++        this.layoutPanel.style.cssText = 'position:absolute;inset:0;overflow:hidden;';*/
+ 
+         this.app.ui = this;
+-        this.app.menus = this.menus = new Menus(this.app);
+-        this.menus.init();
+-        CommandPaletteRegistry.buildStatic(this.app); // after menus so mainMenuItems exist
++        //this.app.menus = this.menus = new Menus(this.app);
++        //this.menus.init();
++        //CommandPaletteRegistry.buildStatic(this.app); // after menus so mainMenuItems exist
+         (CirSim as any).dumpTypeMap  = (CirSim as any).dumpTypeMap  || new Map();
+         (CirSim as any).xmlDumpTypeMap = (CirSim as any).xmlDumpTypeMap || new Map();
+         (CirSim as any).dumpTypeMap.set(403, "ScopeElm");
+         (CirSim as any).xmlDumpTypeMap.set("Scope", "ScopeElm");
+ 
+-        this.menus.recoverItem.setEnabled(this.app.recovery != null);
++        //this.menus.recoverItem.setEnabled(this.app.recovery != null);
+ 
+-        const width = window.innerWidth;
++        /*const width = window.innerWidth;
+         UIManager.VERTICALPANELWIDTH = Math.floor(width / 5);
+         if (UIManager.VERTICALPANELWIDTH > 166) UIManager.VERTICALPANELWIDTH = 166;
+-        if (UIManager.VERTICALPANELWIDTH < 128) UIManager.VERTICALPANELWIDTH = 128;
++        if (UIManager.VERTICALPANELWIDTH < 128) UIManager.VERTICALPANELWIDTH = 128;*/
+ 
+-        this.verticalPanel = document.createElement('div');
++        /*this.verticalPanel = document.createElement('div');
+         this.verticalPanel.className = 'verticalPanel';
+         this.verticalPanel.id = 'painel';
+         this.verticalPanel.style.cssText =
+@@ -612,8 +612,8 @@ export class UIManager {
+         this.buttonPanel = (UIManager.VERTICALPANELWIDTH === 166)
+             ? Object.assign(document.createElement('div'), { style: { display: 'flex', flexDirection: 'row' } })
+             : Object.assign(document.createElement('div'), { style: { display: 'flex', flexDirection: 'column' } });
+-
+-        this.menus.pasteItem.setEnabled(false);
++*/
++        /*this.menus.pasteItem.setEnabled(false);
+ 
+         this.menus.dotsCheckItem.setState(true);
+         this.menus.voltsCheckItem.setState(true);
+@@ -703,36 +703,36 @@ export class UIManager {
+         this.toolbar.element.style.height = UIManager.TOOLBARHEIGHT + 'px';
+         this.toolbar.element.style.overflow = 'hidden';
+         this.layoutPanel.appendChild(this.toolbar.element);
+-
++        */
+         // canvas wrapper: fills space below toolbar, left of sidebar
+-        this.canvasWrapper = document.createElement('div');
++        /*this.canvasWrapper = document.createElement('div');
+         this.canvasWrapper.className = 'canvasWrapper';
+         this.canvasWrapper.style.cssText =
+-            `position:absolute;top:${mbh + UIManager.TOOLBARHEIGHT}px;right:${vpw}px;bottom:0;left:0;overflow:hidden;`;
+-        this.layoutPanel.appendChild(this.canvasWrapper);
++            `position:absolute;display:none; top:${mbh + UIManager.TOOLBARHEIGHT}px;right:${vpw}px;bottom:0;left:0;overflow:hidden;`;
++        this.layoutPanel.appendChild(this.canvasWrapper);*/
+ 
+-        document.body.appendChild(this.layoutPanel);
++        //document.body.appendChild(this.layoutPanel);
+ 
+-        this.cv = document.createElement('canvas');
+-        this.cv.style.cssText = 'position:absolute;';
+-        this.canvasWrapper.appendChild(this.cv);
++        //this.cv = document.createElement('canvas');
++        //this.cv.style.cssText = 'position:absolute;display:none;';
++        // this.canvasWrapper.appendChild(this.cv);
+ 
+-        window.addEventListener('resize', () => {
++        /*window.addEventListener('resize', () => {
+             // canvas hasn't been laid out yet, so we can't recenter here
+             this.lastResizeTime = Date.now();
+             this.repaint();
+-        });
++        });*/
+ 
+-        this.cvcontext = this.cv.getContext('2d')!;
++        // this.cvcontext = this.cv.getContext('2d')!;
+         this.app.scopeManager = this.scopeManager = new ScopeManager(this.app);
+ 
+         this.subcircuitBar = new SubcircuitBar();
+-        document.body.appendChild(this.subcircuitBar.element);
++        //document.body.appendChild(this.subcircuitBar.element);
+ 
+-        this.setToolbar(); // calls setCanvasSize()
+-        this.verticalPanel.appendChild(this.buttonPanel);
++        //this.setToolbar(); // calls setCanvasSize()
++        //this.verticalPanel.appendChild(this.buttonPanel);
+ 
+-        this.resetButton = document.createElement('button');
++        /*this.resetButton = document.createElement('button');
+         this.resetButton.textContent = Locale.LS("Reset");
+         this.resetButton.className = 'topButton';
+         this.resetButton.addEventListener('click', () => this.resetAction());
+@@ -742,14 +742,14 @@ export class UIManager {
+         this.runStopButton.innerHTML = '<strong>RUN</strong>&nbsp;/&nbsp;Stop';
+         this.runStopButton.className = 'topButton';
+         this.runStopButton.addEventListener('click', () => this.setSimRunning(!this.simIsRunning()));
+-        this.buttonPanel.appendChild(this.runStopButton);
++        this.buttonPanel.appendChild(this.runStopButton);*/
+ 
+         // keep Reset and Run/Stop from taking keyboard focus, so a later
+         // space/enter keypress doesn't trigger them again
+-        for (const b of [this.resetButton, this.runStopButton]) {
++        /*for (const b of [this.resetButton, this.runStopButton]) {
+             b.tabIndex = -1;
+             b.addEventListener('mousedown', (e) => e.preventDefault());
+-        }
++        }*/
+ 
+         /*
+         dumpMatrixButton = new Button("Dump Matrix");
+@@ -758,34 +758,34 @@ export class UIManager {
+         verticalPanel.add(dumpMatrixButton);// IES for debugging
+         */
+ 
+-        if (LoadFile.isSupported()) {
++        /*if (LoadFile.isSupported()) {
+             this.loadFileInput = new LoadFile(this.app);
+             this.verticalPanel.appendChild(this.loadFileInput.element);
+-        }
++        }*/
+ 
+-        let l: HTMLElement;
++        /*let l: HTMLElement;
+         l = document.createElement('div');
+         l.textContent = Locale.LS("Simulation Speed");
+-        l.className = 'topSpace';
+-        this.verticalPanel.appendChild(l);
++        l.className = 'topSpace';*/
++        //this.verticalPanel.appendChild(l);
+ 
+         // was max of 140
+         this.speedBar = new Scrollbar(Scrollbar.HORIZONTAL, 3, 1, 0, 260);
+-        this.verticalPanel.appendChild(this.speedBar.element);
++        //this.verticalPanel.appendChild(this.speedBar.element);
+ 
+-        l = document.createElement('div');
++        /*l = document.createElement('div');
+         l.textContent = Locale.LS("Current Speed");
+-        l.className = 'topSpace';
+-        this.verticalPanel.appendChild(l);
++        l.className = 'topSpace';*/
++        //this.verticalPanel.appendChild(l);
+         this.currentBar = new Scrollbar(Scrollbar.HORIZONTAL, 50, 1, 1, 100);
+-        this.verticalPanel.appendChild(this.currentBar.element);
++        //this.verticalPanel.appendChild(this.currentBar.element);
+ 
+-        this.powerLabel = document.createElement('div');
++        /*this.powerLabel = document.createElement('div');
+         this.powerLabel.textContent = Locale.LS("Power Brightness");
+-        this.powerLabel.className = 'topSpace';
+-        this.verticalPanel.appendChild(this.powerLabel);
++        this.powerLabel.className = 'topSpace';*/
++        //this.verticalPanel.appendChild(this.powerLabel);
+         this.powerBar = new Scrollbar(Scrollbar.HORIZONTAL, 50, 1, 1, 100);
+-        this.verticalPanel.appendChild(this.powerBar.element);
++        //this.verticalPanel.appendChild(this.powerBar.element);
+         this.setPowerBarEnable();
+ 
+         /*
+@@ -805,40 +805,40 @@ export class UIManager {
+             tm.createUI(this.verticalPanel);
+         }
+ 
+-        l = document.createElement('div');
++        /*l = document.createElement('div');
+         l.textContent = Locale.LS("Current Circuit:");
+         l.className = 'topSpace';
+         this.verticalPanel.appendChild(l);
+ 
+         this.titleLabel = document.createElement('div');
+         this.titleLabel.textContent = "Label";
+-        this.verticalPanel.appendChild(this.titleLabel);
++        this.verticalPanel.appendChild(this.titleLabel);*/
+ 
+-        this.iFrame = document.createElement('iframe');
++        /*this.iFrame = document.createElement('iframe');
+         this.iFrame.src = 'iframe.html';
+         this.iFrame.style.width = UIManager.VERTICALPANELWIDTH + 'px';
+         this.iFrame.style.height = '100px';
+         this.iFrame.scrolling = 'no';
+-        this.verticalPanel.appendChild(this.iFrame);
++        this.verticalPanel.appendChild(this.iFrame);*/
+ 
+         this.setGrid();
+ 
+         this.app.mouse = this.mouse = new MouseManager(this.app, this);
+-        this.mouse.register(this.cv);
+-        this.mouse.enableDisableMenuItems();
++        // this.mouse.register(this.cv);
++        //this.mouse.enableDisableMenuItems();
+         this.setiFrameHeight();
+ 
+         // capture phase: menu items call stopPropagation(), which would otherwise keep this from
+         // ever firing (leaving the Draw > Subcircuits menu empty)
+-        menuBar.addEventListener('click', () => this.mouse.doMainMenuChecks(), true);
++        //menuBar.addEventListener('click', () => this.mouse.doMainMenuChecks(), true);
+ 
+-        this.registerKeyHandlers();
++        //this.registerKeyHandlers();
+ 
+-        window.addEventListener('beforeunload', (event) => {
++        /*window.addEventListener('beforeunload', (event) => {
+             // there is a bug in electron that makes it impossible to close the app if this warning is given
+             if (this.app.isModified() && !(CirSim as any).isElectron())
+                 event.returnValue = Locale.LS("Are you sure?  There are unsaved changes.");
+-        });
++        });*/
+ 
+         this.setColors(positiveColor, negativeColor, neutralColor, selectColor, currentColor);
+         if (!running)
+@@ -852,6 +852,7 @@ export class UIManager {
+     // ---- Canvas/Layout ----
+ 
+     checkCanvasSize(): void {
++        return;
+         let expectedWidth  = window.innerWidth;
+         let expectedHeight = window.innerHeight;
+         expectedHeight -= (this.hideMenu ? 0 : UIManager.MENUBARHEIGHT);
+@@ -867,6 +868,7 @@ export class UIManager {
+     }
+ 
+     setCanvasSize(): void {
++        return;
+         let width  = window.innerWidth;
+         let height = window.innerHeight;
+         height -= (this.hideMenu ? 0 : UIManager.MENUBARHEIGHT);
+@@ -879,7 +881,7 @@ export class UIManager {
+         width  = Math.max(width,  0);
+         height = Math.max(height, 0);
+ 
+-        if (this.cv) {
++        /*if (this.cv) {
+             this.cv.style.width  = width  + 'px';
+             this.cv.style.height = height + 'px';
+             this.canvasWidth  = width;
+@@ -888,7 +890,7 @@ export class UIManager {
+             this.lastDevicePixelRatio = scale;
+             this.cv.width  = Math.round(width  * scale);
+             this.cv.height = Math.round(height * scale);
+-        }
++        }*/
+ 
+         this.setCircuitArea();
+ 
+@@ -904,6 +906,7 @@ export class UIManager {
+     }
+ 
+     setCircuitArea(): void {
++        return;
+         const height = this.canvasHeight;
+         const width  = this.canvasWidth;
+         let h: number;
+@@ -915,6 +918,7 @@ export class UIManager {
+     }
+ 
+     centerCircuit(): void {
++        return;
+         if (this.elmList == null)
+             return;
+ 
+@@ -987,13 +991,13 @@ export class UIManager {
+             if (this.app.stopMessage != null)
+                 return;
+             this.app.simRunning = true;
+-            this.runStopButton.innerHTML = '<strong>RUN</strong>&nbsp;/&nbsp;Stop';
+-            this.runStopButton.className = 'topButton';
++            //this.runStopButton.innerHTML = '<strong>RUN</strong>&nbsp;/&nbsp;Stop';
++            //this.runStopButton.className = 'topButton';
+             this.app.timer.scheduleRepeating(this.app.FASTTIMER);
+         } else {
+             this.app.simRunning = false;
+-            this.runStopButton.innerHTML = 'Run&nbsp;/&nbsp;<strong>STOP</strong>';
+-            this.runStopButton.className = 'topButton-red';
++            //this.runStopButton.innerHTML = 'Run&nbsp;/&nbsp;<strong>STOP</strong>';
++            //this.runStopButton.className = 'topButton-red';
+             this.app.timer.cancel();
+             this.repaint();
+         }
+@@ -1021,7 +1025,7 @@ export class UIManager {
+         const perfmon = new PerfMonitor();
+         perfmon.startContext("updateCircuit()");
+ 
+-        this.checkCanvasSize();
++        // this.checkCanvasSize();
+ 
+         let didAnalyze = this.app.analyzeFlag;
+         if (this.app.analyzeFlag || this.app.dcAnalysisFlag) {
+@@ -1043,14 +1047,14 @@ export class UIManager {
+         }
+ 
+         // app.stopElm may be buried inside a subcircuit, so find the top-level element to highlight
+-        const stopHighlightElm = this.app.stopElm == null ? null : this.findHighlightElm(this.app.stopElm, this.elmList);
++        /*const stopHighlightElm = this.app.stopElm == null ? null : this.findHighlightElm(this.app.stopElm, this.elmList);
+ 
+         if (stopHighlightElm != null && stopHighlightElm !== this.mouse.getMouseElm())
+             stopHighlightElm.setMouseElm(true);
+ 
+-        this.app.scopeManager.setupScopes();
++        this.app.scopeManager.setupScopes();*/
+ 
+-        const g = new Graphics(this.cvcontext);
++        /*const g = new Graphics(this.cvcontext);
+ 
+         if (this.menus.printableCheckItem.getState()) {
+             CircuitElm.whiteColor = Color.black;
+@@ -1062,9 +1066,9 @@ export class UIManager {
+             CircuitElm.lightGrayColor = Color.lightGray;
+             g.setColor(Color.black);
+             this.cv.style.backgroundColor = '#000';
+-        }
++        }*/
+ 
+-        g.fillRect(0, 0, this.canvasWidth, this.canvasHeight);
++        //g.fillRect(0, 0, this.canvasWidth, this.canvasHeight);
+ 
+         if (this.app.simRunning) {
+             if (this.app.sim.needsStamp)
+@@ -1085,11 +1089,11 @@ export class UIManager {
+         if (this.app.simRunning) {
+             if (this.lastTime !== 0) {
+                 const inc = sysTime - this.lastTime;
+-                let c = this.currentBar.getValue();
++                /*let c = this.currentBar.getValue();
+                 c = Math.exp(c / 3.5 - 14.2);
+                 CircuitElm.currentMult = 1.7 * inc * c;
+                 if (!this.menus.conventionCheckItem.getState())
+-                    CircuitElm.currentMult = -CircuitElm.currentMult;
++                    CircuitElm.currentMult = -CircuitElm.currentMult;*/
+             }
+             this.lastTime = sysTime;
+         } else {
+@@ -1106,25 +1110,25 @@ export class UIManager {
+ 
+         CircuitElm.powerMult = Math.exp(this.powerBar.getValue() / 4.762 - 7);
+ 
+-        perfmon.startContext("graphics");
++        //perfmon.startContext("graphics");
+ 
+-        g.setFont(CircuitElm.unitsFont);
++        //g.setFont(CircuitElm.unitsFont);
+ 
+-        this.cvcontext.lineCap = 'round';
++        //this.cvcontext.lineCap = 'round';
+ 
+-        if (this.menus.noEditCheckItem.getState())
+-            g.drawLock(20, 30);
++        //if (this.menus.noEditCheckItem.getState())
++        //    g.drawLock(20, 30);
+ 
+-        g.setColor(Color.white);
++        //g.setColor(Color.white);
+ 
+-        const scale = UIManager.devicePixelRatio();
++        /*const scale = UIManager.devicePixelRatio();
+         this.cvcontext.setTransform(
+             this.app.transform[0] * scale, 0, 0,
+             this.app.transform[3] * scale,
+             this.app.transform[4] * scale,
+-            this.app.transform[5] * scale);
++            this.app.transform[5] * scale);*/
+ 
+-        perfmon.startContext("elm.draw()");
++        /*perfmon.startContext("elm.draw()");
+         try {
+             for (const ce of this.elmList) {
+                 if (this.menus.powerCheckItem.getState())
+@@ -1209,23 +1213,23 @@ export class UIManager {
+             const y = this.app.snapGrid(this.mouse.inverseTransformY(this.mouse.mouseCursorY));
+             g.drawLine(x, this.mouse.inverseTransformY(0), x, this.mouse.inverseTransformY(this.app.circuitArea.height));
+             g.drawLine(this.mouse.inverseTransformX(0), y, this.mouse.inverseTransformX(this.app.circuitArea.width), y);
+-        }
++        }*/
+ 
+         /*if (WireRouter.lastRouter != null)
+             WireRouter.lastRouter.drawGrid(g.context, true);*/
+ 
+-        this.cvcontext.setTransform(scale, 0, 0, scale, 0, 0);
++        //this.cvcontext.setTransform(scale, 0, 0, scale, 0, 0);
+ 
+-        perfmon.startContext("drawBottomArea()");
+-        this.drawBottomArea(g);
+-        perfmon.stopContext();
++        //perfmon.startContext("drawBottomArea()");
++        //this.drawBottomArea(g);
++        //perfmon.stopContext();
+ 
+-        g.setColor(Color.white);
++        //g.setColor(Color.white);
+ 
+         perfmon.stopContext(); // graphics
+ 
+-        if (stopHighlightElm != null && stopHighlightElm !== this.mouse.getMouseElm())
+-            stopHighlightElm.setMouseElm(false);
++        /*if (stopHighlightElm != null && stopHighlightElm !== this.mouse.getMouseElm())
++            stopHighlightElm.setMouseElm(false);*/
+ 
+         this.frames++;
+ 
+@@ -1243,7 +1247,7 @@ export class UIManager {
+ 
+         perfmon.stopContext(); // updateCircuit
+ 
+-        if ((this.app as any).developerMode) {
++        /*if ((this.app as any).developerMode) {
+             let height = 15;
+             const increment = 15;
+             g.drawString("Framerate: " + CircuitElm.showFormat.format(this.framerate), 10, height);
+@@ -1264,7 +1268,7 @@ export class UIManager {
+             const splits = perfmonResult.split("\n");
+             for (let x = 0; x < splits.length; x++)
+                 g.drawString(splits[x], 10, height + (increment * x));
+-        }
++        }*/
+ 
+         try {
+             this.app.jsInterface?.callUpdateHook();
+@@ -1274,16 +1278,16 @@ export class UIManager {
+     // called when updateCircuit() itself threw an exception, so drawBottomArea()
+     // was never reached to show the warning there.
+     drawExceptionIndicator(): void {
+-        const scale = UIManager.devicePixelRatio();
++        /*const scale = UIManager.devicePixelRatio();
+         this.cvcontext.setTransform(scale, 0, 0, scale, 0, 0);
+         const g = new Graphics(this.cvcontext);
+         const x = UIManager.max(this.canvasWidth - CirSim.infoWidth, 0) + 5;
+         g.setFont(CircuitElm.unitsFont);
+         g.setColor(Color.yellow);
+-        g.drawString("exception, see console!", x, this.canvasHeight - 10);
++        g.drawString("exception, see console!", x, this.canvasHeight - 10);*/
+     }
+ 
+-    drawBottomArea(g: Graphics): void {
++    /*drawBottomArea(g: Graphics): void {
+         let leftX = 0;
+         let h = 0;
+         if (this.app.stopMessage == null && this.app.scopeManager.scopeCount === 0) {
+@@ -1388,17 +1392,18 @@ export class UIManager {
+             for (i = 0; info[i] != null; i++)
+                 g.drawString(info[i]!, x, ybase + 15 * (i + 1));
+         }
+-    }
++    }*/
+ 
+     getBackgroundColor(): Color {
+-        if (this.menus.printableCheckItem.getState())
+-            return Color.white;
++        //if (this.menus.printableCheckItem.getState())
++        //    return Color.white;
+         return Color.black;
+     }
+ 
+     // ---- UI Controls ----
+ 
+     setPowerBarEnable(): void {
++        return;
+         if (this.menus.powerCheckItem.getState()) {
+             this.powerLabel.classList.remove('disabled');
+             this.powerBar.enable();
+@@ -1409,7 +1414,7 @@ export class UIManager {
+     }
+ 
+     isReadOnly(): boolean {
+-        return this.menus.noEditCheckItem.getState() || this.subcircuitStack.length > 0;
++        return this.subcircuitStack.length > 0;
+     }
+ 
+     // show an element (menu bar) as a floating context-menu popup at the given client coordinates
+@@ -1452,6 +1457,7 @@ export class UIManager {
+     }
+ 
+     setToolbar(): void {
++        return;
+         const showing = this.menus.toolbarCheckItem.getState();
+         this.toolbar.element.style.display = showing ? 'flex' : 'none';
+         if (this.canvasWrapper) {
+@@ -1463,6 +1469,7 @@ export class UIManager {
+     }
+ 
+     updateToolbar(): void {
++        return;
+         if (this.mouse.dragElm != null)
+             this.toolbar.setModeLabel(Locale.LS("Drag Mouse"));
+         else
+@@ -1512,6 +1519,7 @@ export class UIManager {
+     }
+ 
+     setMouseMode(mode: number): void {
++        return;
+         this.mouse.mouseMode = mode;
+         if (mode === MouseManager.MODE_ADD_ELM)
+             this.setCursorStyle("cursorCross");
+@@ -1520,13 +1528,15 @@ export class UIManager {
+     }
+ 
+     setCursorStyle(s: string): void {
++        return;
+         if (this.lastCursorStyle != null)
+             this.cv.classList.remove(this.lastCursorStyle);
+-        this.cv.classList.add(s);
++        // this.cv.classList.add(s);
+         this.lastCursorStyle = s;
+     }
+ 
+     setGrid(): void {
++        return;
+         this.app.gridSize = (this.menus.smallGridCheckItem.getState()) ? 8 : 16;
+         this.app.gridMask = ~(this.app.gridSize - 1);
+         this.app.gridRound = this.app.gridSize / 2 - 1;
+@@ -1575,6 +1585,7 @@ export class UIManager {
+     }
+ 
+     private onKeyDown(e: KeyboardEvent): void {
++        return;
+         const code = e.keyCode;
+ 
+         // Handle a press-and-drag gesture started on a toolbar icon, which may end up
+@@ -1921,6 +1932,7 @@ export class UIManager {
+     }
+ 
+     allowSave(b: boolean): void {
++        return;
+         if (this.menus.saveFileItem != null)
+             this.menus.saveFileItem.setEnabled(b);
+     }
+@@ -1948,6 +1960,7 @@ export class UIManager {
+     }
+ 
+     composeSubcircuitMenu(): void {
++        return;
+         if (this.menus.subcircuitMenuBar == null)
+             return;
+ 
+@@ -2058,8 +2071,8 @@ export class UIManager {
+ 
+         if (currentColor != null)
+             CircuitElm.currentColor = new Color(decodeURIComponent(currentColor));
+-        else
+-            CircuitElm.currentColor = this.menus.conventionCheckItem.getState() ? Color.yellow : Color.cyan;
++        //else
++        //    CircuitElm.currentColor = this.menus.conventionCheckItem.getState() ? Color.yellow : Color.cyan;
+ 
+         CircuitElm.setColorScale();
+     }
+diff --git a/ts/avr/AVRRunner.ts b/ts/avr/AVRRunner.ts
+new file mode 100644
+index 00000000..932c50c1
+--- /dev/null
++++ b/ts/avr/AVRRunner.ts
+@@ -0,0 +1,172 @@
++/*
++    Runs an ATmega328p (Arduino Uno) in lockstep with the circuit simulation.
++
++    Based on the AVR8js demo runner (Copyright (C) 2019, 2020 Uri Shaked, MIT
++    License) as adapted for CircuitJS1 by Mark Megarry (AVR8js-Falstad) and
++    Paul Falstad. Ported back to TypeScript from the war/avr8js bundle.
++
++    This file is part of CircuitJS1, distributed under the GNU General Public
++    License, version 2 or later. See COPYING.txt.
++
++    Circuit conventions (unchanged from the original demo):
++      - an output pin N drives the "ext. voltage" element named "pin N" (0 or 5 V)
++      - an input pin N reads the labeled node named "pin N" (high above 2.5 V)
++      - analog input An reads the labeled node named "An"
++    Digital pins 0-7 are PORTD, 8-13 are PORTB, 14-19 (A0-A5 used as digital
++    pins) are PORTC. I2C devices (e.g. the SSD1306 display) are not part of the
++    circuit; they connect to the TWI peripheral directly through an I2CBus.
++*/
++
++import {
++    avrInstruction,
++    AVRADC,
++    adcConfig,
++    AVRIOPort,
++    AVRTimer,
++    AVRTWI,
++    AVRUSART,
++    AVRSPI,
++    CPU,
++    PinState,
++    portBConfig,
++    portCConfig,
++    portDConfig,
++    timer0Config,
++    timer1Config,
++    timer2Config,
++    spiConfig,
++    twiConfig,
++    usart0Config,
++} from 'avr8js';
++import { loadHex } from './intelhex';
++
++/** The subset of the window.CircuitJS1 API (see JSInterface.ts) the runner uses. */
++export interface CircuitHost {
++    getTime(): number;
++    getNodeVoltage(name: string): number;
++    setExtVoltage(name: string, v: number): void;
++    ontimestep?: ((host: any) => void) | null;
++}
++
++export const AVR_CLOCK_HZ = 16e6;
++export const AVR_VCC = 5;
++export const AVR_LOGIC_THRESHOLD = AVR_VCC / 2;
++export const AVR_DIGITAL_PINS = 20;
++export const AVR_ANALOG_PINS = 6;
++
++const FLASH_BYTES = 0x8000;
++
++export const digitalPinName = (n: number): string => 'pin ' + n;
++export const analogPinName = (n: number): string => 'A' + n;
++
++export class AVRRunner {
++    readonly program = new Uint16Array(FLASH_BYTES / 2);
++    readonly cpu: CPU;
++    readonly timer0: AVRTimer;
++    readonly timer1: AVRTimer;
++    readonly timer2: AVRTimer;
++    readonly portB: AVRIOPort;
++    readonly portC: AVRIOPort;
++    readonly portD: AVRIOPort;
++    readonly usart: AVRUSART;
++    readonly adc: AVRADC;
++    /** I2C (Wire). Attach devices with an I2CBus (i2c-bus.ts); without one, every address NACKs. */
++    readonly twi: AVRTWI;
++    readonly spi: AVRSPI;
++    readonly speed = AVR_CLOCK_HZ;
++
++    private prevTime = 0;
++    // Absolute cycle target. Accumulating the target (rather than recomputing
++    // it from cpu.cycles each step) keeps instruction overshoot from making
++    // the AVR clock run fast relative to circuit time.
++    private targetCycles = 0;
++    private hook: (() => void) | null = null;
++    private onStep: ((cpu: CPU) => void) | null = null;
++
++    constructor(hex: string, readonly host: CircuitHost) {
++        loadHex(hex, new Uint8Array(this.program.buffer));
++        this.cpu = new CPU(this.program, 8192);
++        this.timer0 = new AVRTimer(this.cpu, timer0Config);
++        this.timer1 = new AVRTimer(this.cpu, timer1Config);
++        this.timer2 = new AVRTimer(this.cpu, timer2Config);
++        this.portB = new AVRIOPort(this.cpu, portBConfig);
++        this.portC = new AVRIOPort(this.cpu, portCConfig);
++        this.portD = new AVRIOPort(this.cpu, portDConfig);
++        this.usart = new AVRUSART(this.cpu, usart0Config, this.speed);
++        this.adc = new AVRADC(this.cpu, adcConfig);
++        this.twi = new AVRTWI(this.cpu, twiConfig, this.speed);
++        this.spi = new AVRSPI(this.cpu, spiConfig, this.speed);
++        this.prevTime = host.getTime();
++    }
++
++    /** Hook into the simulator's time step. `onStep` runs after each step (e.g. for status display). */
++    execute(onStep?: (cpu: CPU) => void): void {
++        this.stop();
++        this.onStep = onStep ?? null;
++        this.prevTime = this.host.getTime();
++        this.targetCycles = this.cpu.cycles;
++        this.hook = () => this.onTimeStep();
++        this.host.ontimestep = this.hook;
++    }
++
++    stop(): void {
++        if (this.hook && this.host.ontimestep === this.hook)
++            this.host.ontimestep = null;
++        this.hook = null;
++    }
++
++    /** Advance the CPU to the circuit's current time. Called once per circuit time step. */
++    onTimeStep(): void {
++        const t = this.host.getTime();
++        // Time going backwards means the simulation was reset to t=0 and has
++        // since advanced by t. (The AVR itself keeps running, as before.)
++        const dt = t >= this.prevTime ? t - this.prevTime : t;
++        this.prevTime = t;
++        if (dt > 0) {
++            this.readInputs();
++            this.runCycles(dt * this.speed);
++            this.writeOutputs();
++        }
++        this.onStep?.(this.cpu);
++    }
++
++    /** AVR time in milliseconds, as I2C devices like SSD1306Controller expect. */
++    cpuMillis(): number {
++        return Math.round((this.cpu.cycles / this.speed) * 1000);
++    }
++
++    runCycles(cycles: number): void {
++        const cpu = this.cpu;
++        this.targetCycles += cycles;
++        while (cpu.cycles < this.targetCycles) {
++            avrInstruction(cpu);
++            cpu.tick();
++        }
++    }
++
++    portForPin(pin: number): [AVRIOPort, number] {
++        if (pin < 8) return [this.portD, pin];
++        if (pin < 14) return [this.portB, pin - 8];
++        return [this.portC, pin - 14];
++    }
++
++    readInputs(): void {
++        for (let i = 0; i < AVR_DIGITAL_PINS; i++) {
++            const [port, bit] = this.portForPin(i);
++            const ps = port.pinState(bit);
++            if (ps === PinState.Input || ps === PinState.InputPullUp)
++                port.setPin(bit, this.host.getNodeVoltage(digitalPinName(i)) > AVR_LOGIC_THRESHOLD);
++        }
++        for (let i = 0; i < AVR_ANALOG_PINS; i++)
++            this.adc.channelValues[i] = this.host.getNodeVoltage(analogPinName(i));
++    }
++
++    writeOutputs(): void {
++        for (let i = 0; i < AVR_DIGITAL_PINS; i++) {
++            const [port, bit] = this.portForPin(i);
++            const ps = port.pinState(bit);
++            if (ps === PinState.High || ps === PinState.Low)
++                this.host.setExtVoltage(digitalPinName(i), ps === PinState.High ? AVR_VCC : 0);
++        }
++    }
++}
+diff --git a/ts/avr/CPUPerformance.ts b/ts/avr/CPUPerformance.ts
+new file mode 100644
+index 00000000..4b15ed1d
+--- /dev/null
++++ b/ts/avr/CPUPerformance.ts
+@@ -0,0 +1,35 @@
++// Measures emulation speed relative to real time.
++// From the AVR8js demo (Copyright (C) 2019, 2020 Uri Shaked, MIT License).
++
++import type { CPU } from 'avr8js';
++
++export class CPUPerformance {
++    private prevTime = 0;
++    private prevCycles = 0;
++    private samples = new Float32Array(64);
++    private sampleIndex = 0;
++
++    constructor(private cpu: CPU, private clockHz: number) {}
++
++    reset(): void {
++        this.prevTime = 0;
++        this.prevCycles = 0;
++        this.sampleIndex = 0;
++    }
++
++    /** Returns simulated CPU time / wall-clock time, averaged over recent samples. */
++    update(): number {
++        if (this.prevTime) {
++            const delta = performance.now() - this.prevTime;
++            if (delta > 0) {
++                const deltaCycles = this.cpu.cycles - this.prevCycles;
++                const factor = (1000 * deltaCycles / this.clockHz) / delta;
++                if (!this.sampleIndex) this.samples.fill(factor);
++                this.samples[this.sampleIndex++ % this.samples.length] = factor;
++            }
++        }
++        this.prevCycles = this.cpu.cycles;
++        this.prevTime = performance.now();
++        return this.samples.reduce((x, y) => x + y) / this.samples.length;
++    }
++}
+diff --git a/ts/avr/SSD1306Canvas.ts b/ts/avr/SSD1306Canvas.ts
+new file mode 100644
+index 00000000..acefb336
+--- /dev/null
++++ b/ts/avr/SSD1306Canvas.ts
+@@ -0,0 +1,199 @@
++/*
++    Draws an SSD1306Controller's framebuffer on a plain <canvas>, in place of
++    the <wokwi-ssd1306> element used by the original AVR8js SSD1306 demo.
++    Uses the controller's own update() / toImageData(), like that demo did.
++
++    Two styles:
++      flat  the canvas is the display's own size (128x64) in black and white;
++            scale it with CSS (image-rendering: pixelated) if wanted.
++      oled  the canvas draws the display scaled up, with gaps between the
++            pixels, an OLED palette (dark pixels slightly lit, lit pixels
++            cool white) and, optionally, a bezel styled on the canvas element.
++            Its backing store matches the screen's device pixels exactly, so
++            the gaps stay sharp on high-DPI screens. Size it with the scale
++            option or setScale(); don't size the canvas with outside CSS.
++
++    Part of CircuitJS1 (GPL-2.0-or-later).
++*/
++
++import type { SSD1306Controller } from './ssd1306';
++
++export interface SSD1306CanvasOptions {
++    /** 'flat' (default) or 'oled'. */
++    style?: 'flat' | 'oled';
++    /** oled: CSS pixels per display pixel (default 3). */
++    scale?: number;
++    /** oled: device pixels between dots. Default: about 1/6 of a dot, none if a dot is under 4 device pixels. */
++    gap?: number;
++    /** oled: style the canvas element as a panel with a glass margin and frame (default true). */
++    bezel?: boolean;
++}
++
++type RGB = readonly [number, number, number];
++
++const LIT: RGB = [236, 246, 255];
++const UNLIT: RGB = [12, 14, 18];
++const GLASS = 'rgb(6, 7, 9)';
++const FRAME = 'rgb(38, 40, 44)';
++
++/** Bezel size in units of scale: padding 3 and border 2.5, on each side. */
++const BEZEL_PER_SIDE = 3 + 2.5;
++
++export class SSD1306Canvas {
++    readonly style: 'flat' | 'oled';
++    private readonly ctx: CanvasRenderingContext2D;
++    /** The display at its own resolution (oled: already recolored). */
++    private readonly image: ImageData;
++    private readonly native: HTMLCanvasElement | null = null;
++    private readonly nativeCtx: CanvasRenderingContext2D | null = null;
++    private readonly bezel: boolean;
++    private scale: number;
++    private readonly gapOption: number | undefined;
++    private dpr = 0;
++    private dot = 1;            // device pixels per display pixel
++    private gap = 0;
++    private frameRequest = 0;
++
++    constructor(readonly canvas: HTMLCanvasElement, readonly controller: SSD1306Controller,
++                options: SSD1306CanvasOptions = {}) {
++        this.style = options.style ?? 'flat';
++        this.scale = options.scale ?? 3;
++        this.gapOption = options.gap;
++        this.bezel = this.style === 'oled' && (options.bezel ?? true);
++        const { width, height } = controller;
++
++        if (this.style === 'flat') {
++            canvas.width = width;
++            canvas.height = height;
++            this.ctx = canvas.getContext('2d')!;
++            this.image = this.ctx.createImageData(width, height);
++        } else {
++            this.ctx = canvas.getContext('2d')!;
++            this.native = canvas.ownerDocument.createElement('canvas');
++            this.native.width = width;
++            this.native.height = height;
++            this.nativeCtx = this.native.getContext('2d')!;
++            this.image = this.nativeCtx.createImageData(width, height);
++            if (this.bezel) this.styleBezel();
++            this.resize();
++        }
++        this.clear();
++    }
++
++    /** Blank screen, as a display that hasn't been written to yet. */
++    clear(): void {
++        const { data } = this.image;
++        const c = this.style === 'oled' ? UNLIT : [0, 0, 0];
++        for (let i = 0; i < data.length; i += 4) {
++            data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2];
++            data[i + 3] = 0xff;
++        }
++        this.compose();
++    }
++
++    /** Redraw if the display changed since the last call. Returns whether it redrew. */
++    draw(): boolean {
++        if (this.style === 'oled' && this.dpr !== devicePixelRatio) {
++            this.resize();          // moved to a screen with another pixel density
++            this.compose();
++        }
++        if (!this.controller.update()) return false;
++        this.controller.toImageData(this.image);
++        if (this.style === 'oled') {
++            // toImageData writes 255 (lit) or 0 (dark) to r, g and b
++            const { data } = this.image;
++            for (let i = 0; i < data.length; i += 4) {
++                const c = data[i] ? LIT : UNLIT;
++                data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2];
++            }
++        }
++        this.compose();
++        return true;
++    }
++
++    /** Redraw once per animation frame until stop(). */
++    start(): void {
++        this.stop();
++        const frame = () => {
++            this.draw();
++            this.frameRequest = requestAnimationFrame(frame);
++        };
++        this.frameRequest = requestAnimationFrame(frame);
++    }
++
++    /** Stop redrawing; the last frame stays on the canvas. */
++    stop(): void {
++        if (this.frameRequest) cancelAnimationFrame(this.frameRequest);
++        this.frameRequest = 0;
++    }
++
++    /** oled: change CSS pixels per display pixel. */
++    setScale(scale: number): void {
++        if (this.style !== 'oled' || !(scale > 0) || scale === this.scale) return;
++        this.scale = scale;
++        if (this.bezel) this.styleBezel();
++        this.resize();
++        this.compose();
++    }
++
++    /**
++     * oled: pick the largest scale at which the canvas (bezel included) fits
++     * in maxWidth x maxHeight CSS pixels, e.g. fit(innerWidth * 0.95, innerHeight * 0.95).
++     * With integer: true, only whole scales are used. Returns the scale chosen.
++     */
++    fit(maxWidth: number, maxHeight: number, integer = false): number {
++        const { width, height } = this.controller;
++        const extra = this.bezel ? 2 * BEZEL_PER_SIDE : 0;
++        let s = Math.min(maxWidth / (width + extra), maxHeight / (height + extra));
++        if (integer) s = Math.floor(s);
++        s = Math.max(1, s);
++        this.setScale(s);
++        return s;
++    }
++
++    /** Put the current image on the canvas. */
++    private compose(): void {
++        if (this.style === 'flat') {
++            this.ctx.putImageData(this.image, 0, 0);
++            return;
++        }
++        const { width, height } = this.controller;
++        const { ctx, dot, gap } = this;
++        this.nativeCtx!.putImageData(this.image, 0, 0);
++        ctx.imageSmoothingEnabled = false;
++        ctx.drawImage(this.native!, 0, 0, width * dot, height * dot);
++        if (gap > 0) {
++            ctx.fillStyle = GLASS;
++            for (let x = 1; x <= width; x++) ctx.fillRect(x * dot - gap, 0, gap, height * dot);
++            for (let y = 1; y <= height; y++) ctx.fillRect(0, y * dot - gap, width * dot, gap);
++        }
++    }
++
++    /**
++     * Size the backing store to a whole number of device pixels per display
++     * pixel, and the CSS size to match it exactly, so nothing gets resampled.
++     */
++    private resize(): void {
++        const { width, height } = this.controller;
++        this.dpr = devicePixelRatio || 1;
++        this.dot = Math.max(1, Math.round(this.scale * this.dpr));
++        this.gap = this.gapOption ?? (this.dot >= 4 ? Math.max(1, Math.round(this.dot / 6)) : 0);
++        this.gap = Math.min(this.gap, this.dot - 1);
++        this.canvas.width = width * this.dot;
++        this.canvas.height = height * this.dot;
++        this.canvas.style.width = `${(width * this.dot) / this.dpr}px`;
++        this.canvas.style.height = `${(height * this.dot) / this.dpr}px`;
++    }
++
++    private styleBezel(): void {
++        const s = this.scale;
++        Object.assign(this.canvas.style, {
++            boxSizing: 'content-box',
++            padding: `${3 * s}px`,
++            background: GLASS,
++            border: `${Math.round(2.5 * s)}px solid ${FRAME}`,
++            borderRadius: `${2 * s}px`,
++            imageRendering: 'pixelated',
++        });
++    }
++}
+\ No newline at end of file
+diff --git a/ts/avr/compile.ts b/ts/avr/compile.ts
+new file mode 100644
+index 00000000..d7fcdd09
+--- /dev/null
++++ b/ts/avr/compile.ts
+@@ -0,0 +1,24 @@
++// Compiles an Arduino sketch to Intel HEX using Wokwi's public build service.
++// From the AVR8js demo (Copyright (C) 2019, 2020 Uri Shaked, MIT License).
++
++const url = 'https://hexi.wokwi.com';
++
++export interface HexiResult {
++    stdout: string;
++    stderr: string;
++    hex: string;
++}
++
++export async function buildHex(source: string): Promise<HexiResult> {
++    const resp = await fetch(url + '/build', {
++        method: 'POST',
++        mode: 'cors',
++        cache: 'no-cache',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({
++            sketch: source,
++            files: [{ name: 'libraries.txt', content: 'Adafruit SSD1306' }],
++        }),
++    });
++    return (await resp.json()) as HexiResult;
++}
+diff --git a/ts/avr/demo.css b/ts/avr/demo.css
+new file mode 100644
+index 00000000..d98a11d2
+--- /dev/null
++++ b/ts/avr/demo.css
+@@ -0,0 +1,52 @@
++body {
++  padding: 0 16px;
++  font-family: 'Roboto', sans-serif;
++  width: 100%;
++  box-sizing: border-box;
++}
++
++.app-container {
++  width: 700px;
++  max-width: 100%;
++}
++
++.toolbar {
++  padding: 4px;
++  display: flex;
++  background-color: #ddd;
++  box-sizing: border-box;
++  width: 100%;
++}
++
++.toolbar > button {
++  margin-right: 4px;
++}
++
++.spacer {
++  flex: 1;
++}
++
++.code-editor {
++  width: 100%;
++  max-width: 100%;
++  height: 300px;
++  box-sizing: border-box;
++  border: 1px solid grey;
++}
++
++.compiler-output {
++  width: 100%;
++  box-sizing: border-box;
++  padding: 8px 12px;
++  max-height: 160px;
++  overflow: auto;
++}
++
++.compiler-output pre {
++  margin: 0;
++  white-space: pre-line;
++}
++
++#serial-output-text {
++  color: blue;
++}
+diff --git a/ts/avr/demo.ts b/ts/avr/demo.ts
+new file mode 100644
+index 00000000..f85ffb0f
+--- /dev/null
++++ b/ts/avr/demo.ts
+@@ -0,0 +1,130 @@
++/*
++    AVR8js + CircuitJS1 demo page: edit an Arduino sketch, compile it, and run
++    it against the circuit loaded in the #circuitFrame iframe.
++
++    Based on the AVR8js demo (Copyright (C) 2019, 2020 Uri Shaked, MIT License)
++    as adapted by Mark Megarry and Paul Falstad. Ported back to TypeScript from
++    the war/avr8js bundle. Part of CircuitJS1 (GPL-2.0-or-later).
++
++    The page may define window.defaultCode with the initial sketch. A page
++    with <canvas id="ssd1306"> also gets an SSD1306 OLED on the I2C bus, at the
++    address in the canvas's data-address attribute (default 0x3D).
++*/
++
++import './demo.css';
++import { AVRRunner, AVR_CLOCK_HZ, type CircuitHost } from './AVRRunner';
++import { I2CBus } from './i2c-bus';
++import { SSD1306Controller, SSD1306_ADDR_OTHER } from './ssd1306';
++import { SSD1306Canvas } from './SSD1306Canvas';
++import { SPIBus } from './spi-bus';
++import { AVRUSART } from 'avr8js';
++import firmware from './firmware.hex?raw'
++
++// Globals from the page: Monaco's AMD loader and the optional default sketch.
++const win = window as any;
++declare const monaco: any;
++
++function formatTime(seconds: number): string {
++    const pad = (v: number, n: number) => String(v).padStart(n, '0');
++    const ms = Math.floor(seconds * 1000) % 1000;
++    const secs = Math.floor(seconds % 60);
++    const mins = Math.floor(seconds / 60);
++    return `${pad(mins, 2)}:${pad(secs, 2)}.${pad(ms, 3)}`;
++}
++
++
++const $ = <T extends Element>(sel: string) => document.querySelector(sel) as T;
++//const statusLabel = $<HTMLElement>('#status-label');
++const serialOutputText = $<HTMLElement>('#serial-output-text');
++const ssd1306Canvas = document.querySelector<HTMLCanvasElement>('canvas#ssd1306');
++
++if (serialOutputText) {
++    serialOutputText.style.color = '#ffffff';
++    serialOutputText.style.display = 'none';
++}
++
++let sim: (CircuitHost & { setSimRunning(run: boolean): void }) | null = null;
++let runner: AVRRunner | null = null;
++let display: SSD1306Canvas | null = null;
++let serial_output: string = '';
++
++function send_char(usart:AVRUSART, text: string){
++    usart.writeByte(text.charCodeAt(0));
++}
++
++function executeProgram(): void {
++    // The simulator runs in an iframe, which must have the same origin as this page.
++    sim = (window as any).CircuitJS1;
++    if (!sim) throw new Error('circuit simulator is not loaded yet');
++
++    runner = new AVRRunner(firmware, sim);
++    runner.usart.onByteTransmit = (value) => {
++         serial_output += String.fromCharCode(value);
++         if (serialOutputText) 
++              serialOutputText.textContent += String.fromCharCode(value);
++         const re = /password '(.+)' correct!/;
++         const m = serial_output.match(re);
++         if (m) {
++              fetch("/flag", {
++              headers: {
++                   "Authorization": "Basic " + btoa(`avrtf:${m[1]}`)
++              }
++              }).then(res => res.text()).then(body => alert(`Here is your reward: ${body}`)).catch(err => alert("request failed: " + err));
++              serial_output = '';
++         }
++    };
++    if (ssd1306Canvas) {
++        attachDisplay(runner, ssd1306Canvas);
++
++        document.onkeydown = (e: KeyboardEvent) => {
++            if (e.isComposing) return;
++            if ((e.ctrlKey || e.metaKey) && !e.getModifierState('AltGraph')) return;
++
++            if (e.key === 'Enter') {
++                send_char(runner.usart, '\n');
++            } else if (e.key === 'Backspace') {
++                send_char(runner.usart, '\b');
++            } else if (e.key.length === 1) {
++                send_char(runner.usart, e.key);
++            } else {
++                return;
++            }
++
++            e.preventDefault();
++        };
++    }
++    const spiBus = new SPIBus(runner.spi, sim);
++    runner.execute(() => spiBus.tick());
++    // Status a couple of times a second, with the speed measured over the whole
++    // interval. (Per-time-step deltas are far below performance.now()'s ~100 us
++    // resolution, so measuring every step reported roughly timestep/100us.)
++    const cpu = runner.cpu;
++    let lastCycles = cpu.cycles, lastWall = performance.now();
++    setInterval(() => {
++        const now = performance.now();
++        const speed = ((cpu.cycles - lastCycles) / AVR_CLOCK_HZ) / ((now - lastWall) / 1000);
++        lastCycles = cpu.cycles; lastWall = now;
++        //statusLabel.textContent = `Simulation time: ${formatTime(cpu.cycles / AVR_CLOCK_HZ)} (${(speed * 100).toFixed(0)}%)`;
++    }, 500);
++    sim.setSimRunning(true);
++}
++
++function attachDisplay(avr: AVRRunner, canvas: HTMLCanvasElement): void {
++    const address = canvas.dataset.address ? parseInt(canvas.dataset.address) : SSD1306_ADDR_OTHER;
++    const i2cBus = new I2CBus(avr.twi);
++    const controller = new SSD1306Controller(() => avr.cpuMillis());
++    i2cBus.registerDevice(address, controller);
++    display?.stop();
++    display = new SSD1306Canvas(canvas, controller, { style: 'oled' });
++
++    const wrap = canvas.parentElement!;   // the <p> around the canvas
++    const fit = () => display.fit(wrap.clientWidth, innerHeight * 0.9);
++    addEventListener('resize', fit);
++    fit();
++
++    display.start();
++}
++
++// CirSim.init() is async and can finish after DOMContentLoaded; wait for it.
++if ((window as any).CircuitJS1) executeProgram();
++else (window as any).oncircuitjsloaded = () => executeProgram();
+\ No newline at end of file
+diff --git a/ts/avr/i2c-bus.ts b/ts/avr/i2c-bus.ts
+new file mode 100644
+index 00000000..c296c48b
+--- /dev/null
++++ b/ts/avr/i2c-bus.ts
+@@ -0,0 +1,63 @@
++import { AVRTWI, type TWIEventHandler } from 'avr8js';
++
++export interface I2CDevice {
++  i2cConnect(addr: number, write: boolean): boolean;
++  i2cReadByte(acked: boolean): number;
++  i2cWriteByte(value: number): boolean;
++  i2cDisconnect(): void;
++}
++
++export class I2CBus implements TWIEventHandler {
++  readonly devices: { [key: number]: I2CDevice } = {};
++  private activeDevice: I2CDevice | null = null;
++  private writeMode = false;
++
++  constructor(private twi: AVRTWI) {
++    twi.eventHandler = this;
++  }
++
++  registerDevice(addr: number, device: I2CDevice) {
++    this.devices[addr] = device;
++  }
++
++  start(): void {
++    this.twi.completeStart();
++  }
++
++  stop(): void {
++    if (this.activeDevice) {
++      this.activeDevice.i2cDisconnect();
++      this.activeDevice = null;
++    }
++    this.twi.completeStop();
++  }
++
++  connectToSlave(addr: number, write: boolean): void {
++    let result = false;
++    const device = this.devices[addr];
++    if (device) {
++      result = device.i2cConnect(addr, write);
++      if (result) {
++        this.activeDevice = device;
++        this.writeMode = write;
++      }
++    }
++    this.twi.completeConnect(result);
++  }
++
++  writeByte(value: number): void {
++    if (this.activeDevice && this.writeMode) {
++      this.twi.completeWrite(this.activeDevice.i2cWriteByte(value));
++    } else {
++      this.twi.completeWrite(false);
++    }
++  }
++
++  readByte(ack: boolean): void {
++    if (this.activeDevice && !this.writeMode) {
++      this.twi.completeRead(this.activeDevice.i2cReadByte(ack));
++    } else {
++      this.twi.completeRead(0xff);
++    }
++  }
++}
+diff --git a/ts/avr/intelhex.ts b/ts/avr/intelhex.ts
+new file mode 100644
+index 00000000..204d728f
+--- /dev/null
++++ b/ts/avr/intelhex.ts
+@@ -0,0 +1,21 @@
++/**
++ * Minimal Intel HEX loader
++ * Part of AVR8js
++ *
++ * Copyright (C) 2019, Uri Shaked
++ * SPDX-License-Identifier: MIT
++ */
++
++/** Copy the data records of an Intel HEX file into `target` (byte-addressed flash). */
++export function loadHex(source: string, target: Uint8Array): void {
++    for (const rawLine of source.split('\n')) {
++        const line = rawLine.trim();
++        if (line[0] === ':' && line.substring(7, 9) === '00') {
++            const bytes = parseInt(line.substring(1, 3), 16);
++            const addr = parseInt(line.substring(3, 7), 16);
++            for (let i = 0; i < bytes; i++) {
++                target[addr + i] = parseInt(line.substring(9 + i * 2, 11 + i * 2), 16);
++            }
++        }
++    }
++}
+diff --git a/ts/avr/spi-bus.ts b/ts/avr/spi-bus.ts
+new file mode 100644
+index 00000000..e393fb95
+--- /dev/null
++++ b/ts/avr/spi-bus.ts
+@@ -0,0 +1,85 @@
++import { AVRSPI, spiConfig } from 'avr8js';
++import { AVR_LOGIC_THRESHOLD, AVR_VCC, type AVRRunner, type CircuitHost } from './AVRRunner';
++
++export const SPI_CLOCK_HZ = 1000;
++
++/**
++ * Puts the AVR's hardware SPI (Arduino SPI.transfer()) on the circuit, as SPI
++ * mode 0: SCK idles low, MOSI is set while SCK is low, and both sides sample
++ * on the rising edge. Bit order follows the sketch (SPI.setBitOrder).
++ *
++ * Drives the ext. voltage elements named "CLK" and "MOSI" and reads the
++ * labeled node named "MISO". The sketch's SPI.transfer() returns once all 8
++ * bits have been clocked through the circuit, with the byte read from MISO.
++ *
++ * Call tick() once per circuit time step, e.g. runner.execute(() => bus.tick()).
++ * The clock runs at clockHz, or slower if the time step is longer than half
++ * a clock period (one edge per time step at most).
++ */
++export class SPIBus {
++    private out = 0;
++    private received = 0;
++    private bit = 8;            // 8 = idle
++    private clockHigh = false;
++    private nextEdge = 0;
++    private prevTime = 0;
++
++    constructor(readonly spi: AVRSPI, readonly host: CircuitHost, readonly clockHz = SPI_CLOCK_HZ) {
++        this.spi.onByte = (value) => this.start(value);
++        this.host.setExtVoltage('CLK', 0);
++    }
++
++    get busy(): boolean {
++        return this.bit < 8;
++    }
++
++    private get halfPeriod(): number {
++        return 0.5 / this.clockHz;
++    }
++
++    private start(value: number): void {
++        this.out = value;
++        this.received = 0;
++        this.bit = 0;
++        this.clockHigh = false;
++        this.setMOSI();
++        // first rising edge half a period after the data is set
++        this.nextEdge = this.host.getTime() + this.halfPeriod;
++    }
++
++    /** The bit of `out` that goes on the wire as bit number `n` (0 = first). */
++    private wireBit(n: number): number {
++        const shift = this.spi.dataOrder === 'lsbFirst' ? n : 7 - n;
++        return (this.out >> shift) & 1;
++    }
++
++    private setMOSI(): void {
++        this.host.setExtVoltage('MOSI', this.wireBit(this.bit) ? AVR_VCC : 0);
++    }
++
++    tick(): void {
++        const t = this.host.getTime();
++        if (t < this.prevTime) this.nextEdge = t;   // simulation was reset
++        this.prevTime = t;
++        if (!this.busy || t < this.nextEdge) return;
++        // Schedule from the planned edge, not from t, so the clock doesn't
++        // drift when edges land between time steps.
++        this.nextEdge = Math.max(this.nextEdge + this.halfPeriod, t);
++
++        if (!this.clockHigh) {
++            // rising edge: sample MISO (it was set up while SCK was low)
++            const level = this.host.getNodeVoltage('MISO') > AVR_LOGIC_THRESHOLD ? 1 : 0;
++            const shift = this.spi.dataOrder === 'lsbFirst' ? this.bit : 7 - this.bit;
++            this.received |= level << shift;
++            this.host.setExtVoltage('CLK', AVR_VCC);
++            this.clockHigh = true;
++        } else {
++            // falling edge: next bit, or finish the byte
++            this.host.setExtVoltage('CLK', 0);
++            this.clockHigh = false;
++            this.bit++;
++            if (this.busy) this.setMOSI();
++            else this.spi.completeTransfer(this.received);
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/ts/avr/ssd1306.ts b/ts/avr/ssd1306.ts
+new file mode 100644
+index 00000000..9d5dfeec
+--- /dev/null
++++ b/ts/avr/ssd1306.ts
+@@ -0,0 +1,461 @@
++/**
++ * SSD1306 Controller Implementation
++ *
++ * Copyright (C) 2020 Uri Shaked
++ *
++ * For a full-blown Arduino simulator with SSD1306 and many other parts, check out Wokwi
++ * at https://wokwi.com/
++ */
++
++import type { I2CDevice } from './i2c-bus';
++
++// Datasheet: https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf
++
++export const SSD1306_ADDR_32 = 0x3c; // For 32 bit tall display
++export const SSD1306_ADDR_OTHER = 0x3d; // For others
++
++const SSD1306_MODE_CMD = 0x0;
++const SSD1306_MODE_DATA = 0x40;
++
++const CMD_MEMORY_MODE = 0x20;
++const CMD_COLUMN_ADDR = 0x21;
++const CMD_PAGE_ADDR = 0x22;
++const CMD_SET_CONTRAST = 0x81;
++const CMD_CHARGE_PUMP = 0x8d;
++const CMD_SEG_REMAP_OFF = 0xa0;
++const CMD_SEG_REMAP_ON = 0xa1;
++const CMD_DISPLAY_ALL_ON_RESUME = 0xa4;
++const CMD_DISPLAY_ALL_ON = 0xa5;
++const CMD_NORMAL_DISPLAY = 0xa6;
++const CMD_INVERT_DISPLAY = 0xa7;
++const CMD_SET_MULTIPLEX = 0xa8;
++const CMD_DISPLAY_OFF = 0xae;
++const CMD_DISPLAY_ON = 0xaf;
++const CMD_COM_SCAN_INC = 0xc0;
++const CMD_COM_SCAN_DEC = 0xc8;
++const CMD_SET_DISPLAY_OFFSET = 0xd3;
++const CMD_SET_DISPLAY_CLOCK_DIV = 0xd5;
++const CMD_SET_PRECHARGE = 0xd9;
++const CMD_SET_COM_PINS = 0xda;
++const CMD_SET_VCOM_DESELECT = 0xdb;
++const CMD_NOP = 0xe3;
++
++const CMD_RIGHT_HORIZONTAL_SCROLL = 0x26;
++const CMD_LEFT_HORIZONTAL_SCROLL = 0x27;
++const CMD_VERTICAL_AND_RIGHT_HORIZONTAL_SCROLL = 0x29;
++const CMD_VERTICAL_AND_LEFT_HORIZONTAL_SCROLL = 0x2a;
++const CMD_DEACTIVATE_SCROLL = 0x2e;
++const CMD_ACTIVATE_SCROLL = 0x2f;
++const CMD_SET_VERTICAL_SCROLL_AREA = 0xa3;
++
++const MEM_MODE_HORIZONTAL_ADDRESSING = 0;
++const MEM_MODE_VERTICAL_ADDRESSING = 1;
++const MEM_MODE_PAGE_ADDRESSING = 2;
++
++/**
++ * Specifies the number of parameter bytes for each multi-byte command
++ */
++const multiByteCommands: { [key: number]: number } = {
++  [CMD_SET_CONTRAST]: 1,
++  [CMD_RIGHT_HORIZONTAL_SCROLL]: 6,
++  [CMD_LEFT_HORIZONTAL_SCROLL]: 6,
++  [CMD_VERTICAL_AND_RIGHT_HORIZONTAL_SCROLL]: 5,
++  [CMD_VERTICAL_AND_LEFT_HORIZONTAL_SCROLL]: 5,
++  [CMD_SET_VERTICAL_SCROLL_AREA]: 2,
++  [CMD_MEMORY_MODE]: 1,
++  [CMD_COLUMN_ADDR]: 2,
++  [CMD_PAGE_ADDR]: 2,
++  [CMD_SET_MULTIPLEX]: 1,
++  [CMD_SET_DISPLAY_OFFSET]: 1,
++  [CMD_SET_COM_PINS]: 1,
++  [CMD_SET_DISPLAY_CLOCK_DIV]: 1,
++  [CMD_SET_PRECHARGE]: 1,
++  [CMD_SET_VCOM_DESELECT]: 1,
++  [CMD_CHARGE_PUMP]: 1
++};
++
++type number3bits = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
++
++// Defined in page 28 of the datasheet, frames per scroll step
++const scrollSpeeds = {
++  0b000: 5,
++  0b001: 64,
++  0b010: 128,
++  0b011: 256,
++  0b100: 3,
++  0b101: 4,
++  0b110: 25,
++  0b111: 2
++};
++
++// Oscillator frequency defined in page 49 of the datasheet
++const fOsc = 370000; // Hz
++
++// tslint:disable: no-bitwise
++
++export interface ISSD1306Frame {
++  pixels: Uint8Array;
++  contrast: number;
++  invert: boolean;
++  scrollOffset: number;
++  startLine: number;
++}
++
++export class SSD1306Controller implements I2CDevice {
++  readonly width = 128;
++  readonly height = 64;
++  readonly pixels = new Uint8Array((this.width * this.height) / 8);
++
++  // Display settings
++  private displayOn = false;
++  private updated = false;
++  private scrollActive = false;
++  private contrast = 0;
++  private invert = false;
++
++  // Speed and timing settings
++  private clockDivider = 0;
++  private multiplexRatio = 0;
++  private phase1 = 0;
++  private phase2 = 0;
++  private nextScrollTime = 0;
++
++  // Memory and addressing settings
++  private activeColumn = 0;
++  private columnStart = 0;
++  private columnEnd = 0;
++  private activePage = 0;
++  private pageStart = 0;
++  private pageEnd = 0;
++  private memoryMode = 0;
++
++  private startLine = 0;
++
++  private scrollRight = false;
++  private scrollVertical = false;
++  private scrollStartPage = 0;
++  private scrollEndPage = 0;
++  private scrollSpeed: number3bits = 0;
++  private verticalOffset = 0;
++  private scrollOffset = 0;
++
++  // Command parsing state machine
++  private firstByte = true;
++  private commandMode = false;
++  private currentCommandIndex = 0;
++  private currentCommandLength = 0;
++  private currentCommand = new Uint8Array(8);
++
++  constructor(private cpuMillis: () => number) {
++    this.reset();
++  }
++
++  update() {
++    let result = null;
++    if (this.scrollActive && this.cpuMillis() > this.nextScrollTime) {
++      this.scroll();
++      this.calculateNextScroll();
++    }
++    if (this.updated) {
++      const { pixels, invert, contrast, scrollOffset, startLine } = this;
++      result = { pixels, invert, contrast, scrollOffset, startLine };
++      this.updated = false;
++    }
++    return result;
++  }
++
++  toImageData(target: ImageData) {
++    const { pixels, invert, scrollOffset, width, height } = this;
++    const { data } = target;
++    for (let y = 0; y < height; y++) {
++      for (let x = 0; x < width; x++) {
++        const virtualY = (y + scrollOffset) % height;
++        const pixIndex = Math.floor(virtualY / 8) * width + x;
++        const pixValue =
++          pixels[pixIndex] & (1 << virtualY % 8) ? !invert : invert;
++        const dataOffset = (y * target.width + x) * 4;
++        data.fill(pixValue ? 0xff : 0, dataOffset, dataOffset + 3);
++        data[dataOffset + 3] = 0xff;
++      }
++    }
++  }
++
++  reset() {
++    this.memoryMode = MEM_MODE_PAGE_ADDRESSING;
++    this.contrast = 0x7f;
++    this.clockDivider = 1;
++    this.multiplexRatio = 63;
++    this.phase1 = 2;
++    this.phase2 = 2;
++    this.scrollActive = false;
++    this.currentCommandIndex = 0;
++    this.activeColumn = 0;
++    this.columnStart = 0;
++    this.columnEnd = 127;
++    this.activePage = 0;
++    this.pageStart = 0;
++    this.pageEnd = 7;
++    this.startLine = 0;
++    this.invert = false;
++  }
++
++  i2cConnect() {
++    this.firstByte = true;
++    return true;
++  }
++
++  i2cReadByte(): number {
++    return 0xff;
++  }
++
++  i2cWriteByte(value: number) {
++    if (this.firstByte) {
++      this.commandMode = value === SSD1306_MODE_CMD;
++      this.firstByte = false;
++      return value === SSD1306_MODE_CMD || value === SSD1306_MODE_DATA;
++    }
++    if (this.commandMode) {
++      this.processCommand(value);
++    } else {
++      this.processData(value);
++    }
++    return true;
++  }
++
++  processCommand(value: number) {
++    this.currentCommand[this.currentCommandIndex] = value;
++    if (!this.currentCommandIndex) {
++      this.currentCommandLength = 1 + (multiByteCommands[value] || 0);
++    }
++    this.currentCommandIndex++;
++    if (this.currentCommandIndex < this.currentCommandLength) {
++      // Wait for the next command byte
++      return;
++    }
++
++    const commandCode = this.currentCommand[0];
++    let autoUpdate = false;
++    switch (commandCode) {
++      case CMD_SET_CONTRAST:
++        this.contrast = this.currentCommand[1];
++        autoUpdate = true;
++        break;
++
++      case CMD_DISPLAY_OFF:
++        this.displayOn = false;
++        this.updated = true;
++        break;
++
++      case CMD_DISPLAY_ON:
++        this.displayOn = true;
++        this.updated = true;
++        break;
++
++      case CMD_NORMAL_DISPLAY:
++        this.invert = false;
++        autoUpdate = true;
++        break;
++
++      case CMD_INVERT_DISPLAY:
++        this.invert = true;
++        autoUpdate = true;
++        break;
++
++      case CMD_NOP:
++        break;
++
++      case CMD_MEMORY_MODE:
++        this.memoryMode = this.currentCommand[1] & 0x3;
++        break;
++
++      case CMD_COLUMN_ADDR:
++        this.activeColumn = this.columnStart;
++        this.columnStart = this.currentCommand[1] & 0x7f;
++        this.columnEnd = this.currentCommand[2] & 0x7f;
++        break;
++
++      case CMD_PAGE_ADDR:
++        this.activePage = this.pageStart;
++        this.pageStart = this.currentCommand[1] & 0x7;
++        this.pageEnd = this.currentCommand[2] & 0x7;
++        break;
++
++      case CMD_DEACTIVATE_SCROLL:
++        this.scrollOffset = 0;
++        this.scrollActive = false;
++        break;
++
++      case CMD_ACTIVATE_SCROLL:
++        this.scrollActive = true;
++        this.calculateNextScroll();
++        break;
++
++      case CMD_RIGHT_HORIZONTAL_SCROLL:
++      case CMD_LEFT_HORIZONTAL_SCROLL:
++        this.scrollVertical = false;
++        this.scrollRight = commandCode === CMD_RIGHT_HORIZONTAL_SCROLL;
++        this.scrollStartPage = this.currentCommand[2] & 0x7;
++        this.scrollSpeed = (this.currentCommand[3] & 0x7) as number3bits;
++        this.scrollEndPage = this.currentCommand[4] & 0x7;
++        break;
++
++      case CMD_VERTICAL_AND_RIGHT_HORIZONTAL_SCROLL:
++      case CMD_VERTICAL_AND_LEFT_HORIZONTAL_SCROLL:
++        this.scrollRight =
++          commandCode === CMD_VERTICAL_AND_RIGHT_HORIZONTAL_SCROLL;
++        this.scrollStartPage = this.currentCommand[2] & 0x7;
++        this.scrollSpeed = (this.currentCommand[3] & 0x7) as number3bits;
++        this.scrollEndPage = this.currentCommand[4] & 0x7;
++        this.verticalOffset = this.currentCommand[5] & 0x3f;
++        this.scrollVertical = this.verticalOffset > 0;
++        break;
++
++      case CMD_SET_DISPLAY_CLOCK_DIV:
++        this.clockDivider = 1 + (this.currentCommand[1] & 0xf);
++        break;
++
++      case CMD_SET_PRECHARGE:
++        this.phase1 = this.currentCommand[1] & 0xf;
++        this.phase2 = (this.currentCommand[1] >> 4) & 0xf;
++        break;
++
++      case CMD_CHARGE_PUMP:
++      case CMD_SET_DISPLAY_OFFSET:
++      case CMD_SET_MULTIPLEX:
++      case CMD_COM_SCAN_INC:
++      case CMD_COM_SCAN_DEC:
++      case CMD_SET_PRECHARGE:
++      case CMD_SET_COM_PINS:
++      case CMD_SET_VCOM_DESELECT:
++      case CMD_SEG_REMAP_OFF:
++      case CMD_SEG_REMAP_ON:
++      case CMD_SET_VERTICAL_SCROLL_AREA:
++      case CMD_DISPLAY_ALL_ON:
++      case CMD_DISPLAY_ALL_ON_RESUME:
++        // not implemented
++        break;
++
++      default:
++        if (commandCode <= 0x0f) {
++          this.activeColumn = (this.activeColumn & 0xf0) | commandCode;
++          break;
++        }
++
++        if (commandCode >= 0x10 && commandCode <= 0x1f) {
++          this.activeColumn =
++            (this.activeColumn & 0x0f) | ((commandCode & 0x0f) << 4);
++          break;
++        }
++
++        if (commandCode >= 0x40 && commandCode <= 0x7f) {
++          this.startLine = commandCode & 0x3f;
++          autoUpdate = true;
++          break;
++        }
++
++        if (commandCode >= 0xb0 && commandCode <= 0xb7) {
++          this.activePage = commandCode & 0x7;
++          break;
++        }
++
++        console.warn(
++          'Unknown SSD1306 Command',
++          commandCode.toString(16),
++          this.currentCommand.slice(1, this.currentCommandIndex)
++        );
++    }
++
++    if (autoUpdate && this.displayOn) {
++      this.updated = true;
++    }
++
++    // Reset command buffer index, ready to read the next command
++    this.currentCommandIndex = 0;
++  }
++
++  processData(value: number) {
++    const target = this.activePage * this.width + this.activeColumn;
++    this.pixels[target] = value;
++
++    // Memory modes are explained in pages 34-35 of the datasheet,
++    // and determine how the order of writing the pixels to the
++    // display RAM.
++    switch (this.memoryMode) {
++      case MEM_MODE_HORIZONTAL_ADDRESSING:
++        this.activeColumn++;
++        if (this.activeColumn > this.columnEnd) {
++          this.activeColumn = this.columnStart;
++          this.activePage++;
++          if (this.activePage > this.pageEnd) {
++            this.activePage = this.pageStart;
++          }
++        }
++        break;
++
++      case MEM_MODE_VERTICAL_ADDRESSING:
++        this.activePage++;
++        if (this.activePage > this.pageEnd) {
++          this.activePage = this.pageStart;
++          this.activeColumn++;
++          if (this.activeColumn > this.columnEnd) {
++            this.activeColumn = this.columnStart;
++          }
++        }
++        break;
++
++      case MEM_MODE_PAGE_ADDRESSING:
++      default:
++        this.activeColumn++;
++        if (this.activeColumn > this.width) {
++          this.activeColumn = 0;
++          this.activePage++;
++        }
++        break;
++    }
++    this.updated = true;
++  }
++
++  i2cDisconnect() {}
++
++  private scroll() {
++    // TODO clock
++    const pageSize = this.width;
++    for (let page = this.scrollStartPage; page <= this.scrollEndPage; page++) {
++      const pageStart = page * pageSize;
++      if (this.scrollRight) {
++        const last = this.pixels[pageStart + pageSize - 1];
++        this.pixels.set(
++          this.pixels.slice(pageStart, pageStart + pageSize - 1),
++          pageStart + 1
++        );
++        this.pixels[pageStart] = last;
++      } else {
++        const first = this.pixels[pageStart];
++        this.pixels.set(
++          this.pixels.slice(pageStart + 1, pageStart + pageSize),
++          pageStart
++        );
++        this.pixels[pageStart + pageSize - 1] = first;
++      }
++      this.updated = true;
++    }
++    if (this.scrollVertical) {
++      this.scrollOffset =
++        (this.scrollOffset + this.verticalOffset) % this.height;
++    }
++  }
++
++  get scrollFrameTime() {
++    return (1000 * scrollSpeeds[this.scrollSpeed]) / this.frameFrequency;
++  }
++
++  calculateNextScroll() {
++    this.nextScrollTime = this.cpuMillis() + this.scrollFrameTime;
++  }
++
++  get frameFrequency() {
++    // Taken from section 8.3 (page 22) of the datasheet
++    const K = this.phase1 + this.phase2 + 50;
++    return fOsc / (this.clockDivider * K * (1 + this.multiplexRatio));
++  }
++}
+diff --git a/ts/circuitjs.html b/ts/circuitjs.html
+deleted file mode 100644
+index a4215eaa..00000000
+--- a/ts/circuitjs.html
++++ /dev/null
+@@ -1,15 +0,0 @@
+-<!DOCTYPE html>
+-<html>
+-<head>
+-  <meta charset="UTF-8">
+-  <title>CircuitJS</title>
+-  <link rel="manifest" href="/circuit/manifest.json">
+-  <link rel="stylesheet" href="/style.css">
+-  <link rel="stylesheet" href="circuitjs/font/fontello.css">
+-</head>
+-<body>
+-  <!-- Include the next line to allow support for dropbox import/export. You will need your own app key. -->
+-  <script type="text/javascript" src="https://www.dropbox.com/static/api/2/dropins.js" id="dropboxjs" data-app-key="ckfvh1twq97lcgc"></script>
+-  <script type="module" src="/main.ts"></script>
+-</body>
+-</html>
+diff --git a/ts/index.html b/ts/index.html
+new file mode 100644
+index 00000000..e17ce826
+--- /dev/null
++++ b/ts/index.html
+@@ -0,0 +1,19 @@
++<!DOCTYPE html>
++<html lang="en">
++
++<head>
++  <meta charset="UTF-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1.0">
++  <meta http-equiv="X-UA-Compatible" content="ie=edge">
++  <title>avrtf - x3ctf</title>
++  <link rel="stylesheet" href="/style.css">
++</head>
++
++<body>
++  <script type="module" src="/main.ts"></script>
++  <p id="oled-wrap"><canvas id="ssd1306" data-address="0x3D"></canvas></p>
++  <!-- <pre id="serial-output-text"></pre> -->
++  <script type="module" src="avr/demo.ts"></script>
++</body>
++
++</html>
+\ No newline at end of file
+diff --git a/ts/main.ts b/ts/main.ts
+index 502968a9..e2d2bd61 100644
+--- a/ts/main.ts
++++ b/ts/main.ts
+@@ -33,7 +33,7 @@ await Locale.load();
+ // and the worker's fetch() can't load file: URLs, so once it takes control
+ // every uncached request (about.html, circuits) fails.  Unregister any worker
+ // that an earlier build left behind.
+-if (import.meta.env.PROD && 'serviceWorker' in navigator && location.protocol === 'file:') {
++/*if (import.meta.env.PROD && 'serviceWorker' in navigator && location.protocol === 'file:') {
+     navigator.serviceWorker.getRegistrations().then(regs => {
+         for (const reg of regs)
+             reg.unregister();
+@@ -52,7 +52,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator && location.protocol ==
+         registerServiceWorker();
+     else
+         window.addEventListener('load', registerServiceWorker);
+-}
++}*/
+ 
+ const app = new CirSim();
+ await app.init();
+diff --git a/ts/package-lock.json b/ts/package-lock.json
+index 9374ba8a..e8a463c6 100644
+--- a/ts/package-lock.json
++++ b/ts/package-lock.json
+@@ -9,6 +9,7 @@
+       "version": "1.0.0",
+       "license": "ISC",
+       "dependencies": {
++        "avr8js": "0.21.1",
+         "lz-string": "^1.5.0"
+       },
+       "devDependencies": {
+@@ -983,6 +984,16 @@
+         "node": ">=12"
+       }
+     },
++    "node_modules/avr8js": {
++      "version": "0.21.1",
++      "resolved": "https://registry.npmjs.org/avr8js/-/avr8js-0.21.1.tgz",
++      "integrity": "sha512-lS1vPaB0gB2GXoPrHFQOUG/5CRORjvnmjbs8SiPZdJpt4HkV0+v6HnNeXxo/X9lPqumqphls2Qyql8zsw9rBaw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 20.19.0",
++        "npm": ">= 10.0.0"
++      }
++    },
+     "node_modules/balanced-match": {
+       "version": "4.0.4",
+       "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-4.0.4.tgz",
+diff --git a/ts/package.json b/ts/package.json
+index 6f7c4b31..79751d6f 100644
+--- a/ts/package.json
++++ b/ts/package.json
+@@ -21,6 +21,7 @@
+     "vitest": "^4.1.7"
+   },
+   "dependencies": {
++    "avr8js": "0.21.1",
+     "lz-string": "^1.5.0"
+   }
+ }
+diff --git a/ts/style.css b/ts/style.css
+index 0c5b7613..7a1e2e4f 100644
+--- a/ts/style.css
++++ b/ts/style.css
+@@ -104,7 +104,7 @@ body, table td, select, button {
+ 
+ /* Inner bar fills the wrapper absolutely, matching Java's gwt-MenuBar-horizontal */
+ .gwt-MenuBar-horizontal {
+-    background: #e3e8f3 url(images/hborder.png) repeat-x 0px -2003px;
++    background: #e3e8f3;
+     border: 1px solid #e0e0e0;
+ }
+ 
+diff --git a/ts/tsconfig.json b/ts/tsconfig.json
+index 0477553c..66ef1300 100644
+--- a/ts/tsconfig.json
++++ b/ts/tsconfig.json
+@@ -43,5 +43,5 @@
+     "moduleDetection": "force",
+     "skipLibCheck": true,
+   },
+-  "exclude": ["old", "node_modules", "vite.config.ts"]
++  "exclude": ["old", "node_modules", "vite.config.ts", "vite.avr8js.config.ts"]
+ }
+diff --git a/ts/tsconfig.node.json b/ts/tsconfig.node.json
+index 0db6ae73..b325d42b 100644
+--- a/ts/tsconfig.node.json
++++ b/ts/tsconfig.node.json
+@@ -7,5 +7,5 @@
+     "types": ["node"],
+     "skipLibCheck": true
+   },
+-  "include": ["vite.config.ts"]
++  "include": ["vite.config.ts", "vite.avr8js.config.ts"]
+ }
+diff --git a/ts/vite.config.ts b/ts/vite.config.ts
+index a3cfb8d6..8f9194bd 100644
+--- a/ts/vite.config.ts
++++ b/ts/vite.config.ts
+@@ -1,102 +1,27 @@
+ import { defineConfig, type Plugin } from 'vitest/config'
+-import fs from 'node:fs'
+-import path from 'node:path'
+-import { fileURLToPath } from 'node:url'
+-import type { IncomingMessage, ServerResponse } from 'node:http'
+-
+-const mimeTypes: Record<string, string> = {
+-  '.html': 'text/html',
+-  '.htm': 'text/html',
+-  '.js': 'text/javascript',
+-  '.css': 'text/css',
+-  '.txt': 'text/plain',
+-  '.png': 'image/png',
+-  '.gif': 'image/gif',
+-  '.jpg': 'image/jpeg',
+-  '.ico': 'image/x-icon',
+-  '.svg': 'image/svg+xml',
+-}
+-
+-// Serves the legacy war/ pages (index.html, e-*.html, and friends) during
+-// `npm run dev`, without copying them into ts/. Files that ts/ already has
+-// (circuitjs.html, about.html, etc.) are always served from ts/ instead —
+-// this only fills in the gaps. A bare "/" is treated as "/index.html", so
+-// the dev server's landing page is the same one used in production.
+-function serveWarDir(): Plugin {
+-  const tsRoot = path.dirname(fileURLToPath(import.meta.url))
+-  const warDir = path.resolve(tsRoot, '../war')
+-  return {
+-    name: 'serve-war-dir',
+-    configureServer(server) {
+-      server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
+-        if (!req.url || req.method !== 'GET') return next()
+-        let urlPath = decodeURIComponent(req.url.split('?')[0]!)
+-        if (urlPath === '/') urlPath = '/index.html'
+-        const filePath = path.join(warDir, urlPath)
+-        if (!filePath.startsWith(warDir)) return next()
+-        if (fs.existsSync(path.join(tsRoot, urlPath)) || fs.existsSync(path.join(tsRoot, 'public', urlPath))) return next()
+-        fs.stat(filePath, (err: NodeJS.ErrnoException | null, stat: fs.Stats) => {
+-          if (err || !stat.isFile()) return next()
+-          res.setHeader('Content-Type', mimeTypes[path.extname(filePath)] ?? 'application/octet-stream')
+-          fs.createReadStream(filePath).pipe(res)
+-        })
+-      })
+-    }
+-  }
+-}
++import obfuscator from 'rollup-plugin-obfuscator'
+ 
+ // Assets directory name, relative to build.outDir. The compiled JS/CSS bundle
+ // and the circuits/, locale/, and images/ resources all land here together
+-// (mirroring GWT's per-module output directory, e.g. war/circuitjs1/) so that
+-// ModuleBase.ts's runtime lookup of its own script URL finds them as
++// so that ModuleBase.ts's runtime lookup of its own script URL finds them as
+ // siblings. This directory can be freely renamed at deploy time (e.g. to a
+ // per-version name like circuitjs81/) without touching any code, since
+ // nothing in the app hardcodes this name.
+-const assetsDir = 'circuitjs'
++const assetsDir = 'static'
+ 
+-// After the normal build, copies circuits/, locale/, images/, setuplist.txt,
+-// and font/ (the last one nested under ts/public/circuitjs/ already, since
+-// it's referenced via hardcoded "circuitjs/font/..." hrefs in circuitjs.html
+-// and about.html rather than ModuleBase-relative JS code) from ts/public/
+-// into dist/<assetsDir>/, instead of Vite's default publicDir copy to dist
+-// root, so they sit alongside the JS/CSS bundle.
+-function copyPublicAssets(): Plugin {
+-  const tsRoot = path.dirname(fileURLToPath(import.meta.url))
+-  const publicDir = path.join(tsRoot, 'public')
+-  return {
+-    name: 'copy-public-assets',
+-    apply: 'build',
+-    closeBundle() {
+-      const nested = path.join(tsRoot, 'dist', assetsDir)
+-      for (const name of ['circuits', 'locale', 'images']) {
+-        fs.cpSync(path.join(publicDir, name), path.join(nested, name), { recursive: true })
+-      }
+-      fs.cpSync(path.join(publicDir, 'circuitjs', 'font'), path.join(nested, 'font'), { recursive: true })
+-      fs.cpSync(path.join(publicDir, 'setuplist.txt'), path.join(nested, 'setuplist.txt'))
+-      for (const page of ['iframe.html', 'jsinterface.html', 'circuitjs/about.html']) {
+-        fs.cpSync(path.join(tsRoot, page), path.join(tsRoot, 'dist', page))
+-      }
+-    }
+-  }
+-}
+-
+ export default defineConfig({
+   base: './',
+-  plugins: [serveWarDir(), copyPublicAssets()],
+   server: {
+     port: 5173,
+     host: true,
+-    open: true
++    open: '/index.html'
+   },
+   build: {
+     assetsDir,
+     copyPublicDir: false,
+     rolldownOptions: {
+-      // circuitjs.html is the only page with app code. The other static
+-      // pages are copied by copyPublicAssets(), since codeSplitting: false
+-      // doesn't allow multiple inputs.
+       input: {
+-        circuitjs: 'circuitjs.html',
++        index: 'index.html',
+       },
+       output: {
+         // Emit the app as a single JS file. CirSim.init() awaits all its
+@@ -120,4 +45,4 @@ export default defineConfig({
+     // and legitimately take longer than vitest's 5000ms default.
+     testTimeout: 60000
+   }
+-})
++})
+\ No newline at end of file
+-- 
+2.53.0
+

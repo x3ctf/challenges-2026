@@ -1,0 +1,19 @@
+apiVersion: berg.norelect.ch/v1
+kind: Challenge
+metadata:
+  name: polyd
+spec:
+  categories:
+    - crypto
+  difficulty: medium
+  author: "Dimitris_Toulis"
+  flag: "x3c{polynomials_here_polynomials_there_polynomials_everywhere!SXQncyBub3Qgc3RlZ28sIGp1c3Qgc3VibWl0IGl0}"
+  flagFormat: "x3c{...}"
+  description: |
+    You can't solve a polynomial when you don't even know the modulus! I'll even redact some coefficients to be safe.
+    I could also just not publish anything, but where's the fun in that?
+  allowOutboundTraffic: false
+  containers: []
+  attachments:
+    - fileName: polyd.tar.gz
+      downloadImage: registry.k8s.swiss.dev/x3ctf-contrib/crypto.medium.8.9efeb76e/handout:latest

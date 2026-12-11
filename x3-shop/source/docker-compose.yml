@@ -1,0 +1,42 @@
+name: x3-shop
+
+x-endpoints: &endpoints
+  SHOP_ENDPOINT: "${SHOP_ENDPOINT:-x3.net:443}"
+  CDN_ENDPOINT: "${CDN_ENDPOINT:-cdn.x3.net:80}"
+
+services:
+  web:
+    image: x3-shop-web:latest
+    build: ./web
+    environment:
+      <<: *endpoints
+      FLAG: "x3c{h4v3n_w4s_n3v3r_s4f3}"
+      ADMIN_PASSWORD: "local-admin-password"
+    ports:
+      - "80:80"
+      - "443:443"
+
+  bot:
+    image: x3-shop-bot:latest
+    build: ./bot
+    environment:
+      <<: *endpoints
+      ADMIN_PASSWORD: "local-admin-password"
+      WEB_HOST: "web"
+      DNS_HOST: "dns"
+      DNS_PORT: "53"
+    ports:
+      - "3001:3000"
+    depends_on:
+      - web
+      - dns
+
+  dns:
+    image: x3-shop-dns:latest
+    build: ./dns
+    environment:
+      <<: *endpoints
+      WEB_HOST: "web"
+      DNS_PORT: "53"
+    ports:
+      - "${DNS_PUBLIC_PORT:-1053}:53/udp"
